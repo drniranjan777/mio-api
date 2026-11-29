@@ -1,11 +1,12 @@
 import { ApiError } from '../../utils/ApiError.js';
-import { doctorsForReceptionist } from '../access/access.service.js';
+import { doctorsForReceptionist, receptionistCan } from '../access/access.service.js';
 import { ReceptionistAccess } from '../access/receptionistAccess.model.js';
 import { cancelUpcomingFor } from '../appointments/appointments.service.js';
 import { audit } from '../audit/audit.js';
 import { issueOtp, verifyOtp } from '../auth/otp.service.js';
 import { issueTokens, revokeAllSessions } from '../auth/token.service.js';
 import { currentSubscription } from '../billing/billing.service.js';
+import { notify } from '../notifications/notifications.service.js';
 import { adminAccessFor } from '../staff/adminAccess.js';
 import { deleteImage, keyFromUrl, saveImage } from '../uploads/storage.service.js';
 import { User } from '../users/user.model.js';
@@ -164,6 +165,45 @@ export async function setAvailability(user, availability, req) {
     after: { availability },
     req,
   });
+  return { availability };
+}
+
+export const AVAILABILITY_LABEL = Object.freeze({
+  auto: 'Available (Auto Mode)',
+  manual: 'Available (Manual Mode)',
+  unavailable: 'Unavailable (Out of clinic)',
+});
+
+/**
+ * Corrections of 15 Nov 2026: a receptionist with the doctor's "availability"
+ * permission switches the doctor's status from the receptionist home. The
+ * doctor is told who changed it; the audit log names the receptionist.
+ */
+export async function setAvailabilityAsReceptionist(receptionist, doctorId, availability, req) {
+  if (!(await receptionistCan(receptionist._id, doctorId, 'availability'))) {
+    throw ApiError.forbidden('The doctor has not allowed you to change their availability', 'AVAILABILITY_FORBIDDEN');
+  }
+  const profile = await DoctorProfile.findOneAndUpdate({ user: doctorId }, { $set: { availability } }, { new: false });
+  if (!profile) throw ApiError.notFound('Profile not found', 'PROFILE_NOT_FOUND');
+  await audit({
+    actor: receptionist,
+    action: 'doctor.availability_changed',
+    module: 'profiles',
+    entityType: 'DoctorProfile',
+    entityId: profile._id,
+    before: { availability: profile.availability },
+    after: { availability, doctor: doctorId.toString(), by: 'receptionist' },
+    req,
+  });
+  if (profile.availability !== availability) {
+    const who = receptionist.name || `+91 ${receptionist.mobile}`;
+    await notify([doctorId.toString()], {
+      type: 'availability.changed',
+      title: 'Availability changed',
+      body: `${who} (receptionist) set you to ${AVAILABILITY_LABEL[availability]}`,
+      data: { availability },
+    });
+  }
   return { availability };
 }
 

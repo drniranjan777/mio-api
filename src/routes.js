@@ -1,6 +1,7 @@
 import { Router } from 'express';
 
 import { adminRouter } from './modules/admin/admin.routes.js';
+import { adminExportsRouter } from './modules/admin/exports.routes.js';
 import { accessRouter } from './modules/access/access.routes.js';
 import { appointmentsRouter } from './modules/appointments/appointments.routes.js';
 import { adminBannersRouter, doctorBannersRouter } from './modules/banners/banners.routes.js';
@@ -50,5 +51,6 @@ apiRouter.use('/admin/roles', rolesRouter);
 apiRouter.use('/admin/banners', adminBannersRouter);
 apiRouter.use('/admin/locations', adminLocationsRouter);
 apiRouter.use('/admin/uploads', adminUploadsRouter);
+apiRouter.use('/admin/exports', adminExportsRouter);
 apiRouter.use('/admin/recovery-requests', adminRecoveryRouter);
 apiRouter.use('/admin', adminRouter);

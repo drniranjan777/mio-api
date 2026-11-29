@@ -10,7 +10,7 @@ import { audit } from '../audit/audit.js';
 import { adminCan } from '../staff/adminAccess.js';
 import { asyncHandler, created } from '../../utils/http.js';
 import { rawImage } from './rawImage.js';
-import { ADMIN_IMAGE_PURPOSES, saveImage, saveVideo, VIDEO_RULES } from './storage.service.js';
+import { ADMIN_IMAGE_PURPOSES, PURPOSE_SECTION, saveImage, saveVideo, VIDEO_RULES } from './storage.service.js';
 
 /** Admin image upload: raw image bytes in the body (no multipart needed). Mounted at /admin/uploads. */
 export const adminUploadsRouter = Router();
@@ -19,8 +19,8 @@ adminUploadsRouter.use(authenticate, requireRole('admin'));
 adminUploadsRouter.post(
   '/images',
   validate({ query: z.object({ purpose: z.enum(ADMIN_IMAGE_PURPOSES) }) }),
-  // Section permission follows the purpose (only banners today).
-  (req, res, next) => adminCan(`${req.query.purpose}s`)(req, res, next),
+  // Section permission follows the purpose: banners → Banners, logos → Conferences.
+  (req, res, next) => adminCan(PURPOSE_SECTION[req.query.purpose])(req, res, next),
   rawImage(),
   asyncHandler(async (req, res) => {
     const image = await saveImage(req.body, req.query.purpose);

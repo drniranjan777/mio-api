@@ -2,7 +2,10 @@ import mongoose from 'mongoose';
 
 const { Schema } = mongoose;
 
-export const PERMISSIONS = Object.freeze(['view', 'book', 'reschedule', 'cancel']);
+/** `availability` (15 Nov 2026): may switch the doctor's Auto / Manual / Unavailable status. */
+export const PERMISSIONS = Object.freeze(['view', 'book', 'reschedule', 'cancel', 'availability']);
+/** What a receptionist's request starts with once the doctor approves it. */
+export const REQUEST_PERMISSIONS = Object.freeze(['view', 'availability']);
 export const GRANT_STATUS = Object.freeze(['pending', 'active', 'inactive']);
 
 /** Doctor ↔ receptionist access. Many-to-many; permissions are per doctor. */

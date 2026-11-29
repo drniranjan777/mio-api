@@ -1,5 +1,7 @@
 import mongoose from 'mongoose';
 
+import { LANGUAGES } from './languages.js';
+
 export const ROLES = Object.freeze(['admin', 'doctor', 'mr', 'receptionist']);
 export const APP_ROLES = Object.freeze(['doctor', 'mr', 'receptionist']);
 export const USER_STATUS = Object.freeze(['active', 'inactive', 'deleted']);
@@ -27,7 +29,7 @@ const userSchema = new mongoose.Schema(
     /** App preferences (bottom sheet "App Settings"). */
     settings: {
       notifications: { type: Boolean, default: true },
-      language: { type: String, enum: ['en', 'hi', 'te'], default: 'en' },
+      language: { type: String, enum: LANGUAGES, default: 'en' },
     },
     lastLoginAt: Date,
     deletedAt: Date,

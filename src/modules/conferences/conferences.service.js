@@ -4,6 +4,7 @@ import { localParts } from '../appointments/schedule.js';
 import { audit } from '../audit/audit.js';
 import { notify } from '../notifications/notifications.service.js';
 import { DoctorProfile } from '../profiles/profile.models.js';
+import { publicUrl } from '../uploads/storage.service.js';
 import { User } from '../users/user.model.js';
 import { Conference, ConferenceParticipation, PARTICIPATION } from './conference.models.js';
 
@@ -19,7 +20,8 @@ const present = (c, myStatus, counts) => ({
   venue: c.venue,
   city: c.city,
   specialty: c.specialty,
-  logoUrl: c.logoUrl,
+  logoUrl: c.logoKey ? publicUrl(c.logoKey) : c.logoUrl,
+  logoKey: c.logoKey,
   website: c.website,
   description: c.description,
   status: c.status,
@@ -163,9 +165,18 @@ async function announce(c) {
   });
 }
 
+/** One logo at a time: an upload replaces a link and the other way round; null clears both. */
+function withLogo(body) {
+  if (!('logoKey' in body) && !('logoUrl' in body)) return body;
+  const out = { ...body, logoKey: undefined, logoUrl: undefined };
+  if (body.logoKey) out.logoKey = body.logoKey;
+  else if (body.logoUrl) out.logoUrl = body.logoUrl;
+  return out;
+}
+
 export async function createConference(admin, body, req) {
   assertDates(body);
-  const c = await Conference.create({ ...body, createdBy: admin._id });
+  const c = await Conference.create({ ...withLogo(body), createdBy: admin._id });
   await audit({ actor: admin, action: 'conference.created', module: 'conferences', entityType: 'Conference', entityId: c._id, after: body, req });
   if (c.status === 'published') await announce(c);
   return getConference(admin, c._id.toString());
@@ -177,7 +188,7 @@ export async function updateConference(admin, id, body, req) {
   assertDates({ startDate: body.startDate ?? c.startDate, endDate: body.endDate ?? c.endDate });
   const before = c.toObject();
   const wasPublished = c.status === 'published';
-  c.set(body);
+  c.set(withLogo(body));
   await c.save();
   await audit({
     actor: admin,

@@ -14,6 +14,8 @@ export const NOTIFICATION_TYPES = Object.freeze([
   'conference.new',
   'access.granted',
   'access.requested',
+  // A receptionist changed the doctor's availability (15 Nov 2026).
+  'availability.changed',
   'subscription.activated',
   'ticket.updated',
 ]);

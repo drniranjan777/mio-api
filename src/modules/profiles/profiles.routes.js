@@ -1,9 +1,11 @@
 import { Router } from 'express';
+import { z } from 'zod';
 
 import { authenticate, requireRole } from '../../middlewares/auth.js';
 import { authLimiter } from '../../middlewares/rateLimits.js';
 import { validate } from '../../middlewares/validate.js';
 import { asyncHandler, noContent, ok } from '../../utils/http.js';
+import { objectId } from '../../utils/zod.js';
 import { doctorsForReceptionist, myDoctorAccess, requestDoctorAccess } from '../access/access.service.js';
 import { rawImage } from '../uploads/rawImage.js';
 import * as v from './profile.validators.js';
@@ -85,6 +87,12 @@ receptionistMeRouter.put(
   handle((req) => profiles.saveReceptionistFinal(req.user, req.body, req)),
 );
 receptionistMeRouter.get('/doctors', handle((req) => doctorsForReceptionist(req.user._id)));
+/** Home → the selected doctor's Auto / Manual / Unavailable tiles (15 Nov 2026). */
+receptionistMeRouter.patch(
+  '/doctors/:doctorId/availability',
+  validate({ params: z.object({ doctorId: objectId }), body: v.availabilityBody }),
+  handle((req) => profiles.setAvailabilityAsReceptionist(req.user, req.params.doctorId, req.body.availability, req)),
+);
 /** Profile → Doctor Access: the receptionist's doctor links, and a request to one more doctor. */
 receptionistMeRouter.get('/doctor-access', handle((req) => myDoctorAccess(req.user._id)));
 receptionistMeRouter.post(

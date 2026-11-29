@@ -240,32 +240,36 @@ describe('Reports', () => {
     await post(mr2, '/appointments', { doctorId: doctor.id, startAt: slot(1) }).expect(201);
 
     const q = '?to=' + new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
-    const mine = await get(mr1, `/reports/performance${q}`).expect(200);
-    assert.equal(mine.body.data.rows.find((r) => r.metric === 'Total appointments').value, 2);
-    await get(mr1, `/reports/company-visits${q}`).expect(403);
+    const mine = await get(mr1, `/reports/doctor-month-status${q}`).expect(200);
+    assert.equal(mine.body.data.rows.reduce((a, r) => a + r.total, 0), 2);
+    await get(mr1, `/reports/status-wise-mr${q}`).expect(403);
+    // Earlier reports are panel-only since 15 Nov 2026.
+    await get(mr1, `/reports/performance${q}`).expect(403);
 
-    const doc = await get(doctor, `/reports/mr-wise${q}`).expect(200);
-    assert.equal(doc.body.data.rows.reduce((a, r) => a + r.visits, 0), 2);
-    await get(doctor, `/reports/performance${q}`).expect(403);
+    const doc = await get(doctor, `/reports/status-wise-mr${q}`).expect(200);
+    assert.equal(doc.body.data.rows.reduce((a, r) => a + r.total, 0), 2);
+    await get(doctor, `/reports/mcl-summary${q}`).expect(403);
+    await get(doctor, `/reports/mr-wise${q}`).expect(403);
 
     const receptionist = await receptionistFor(doctor);
-    const rec = await get(receptionist, `/reports/monitoring${q}`).expect(200);
+    const rec = await get(receptionist, `/reports/month-company-division-mr${q}`).expect(200);
     assert.equal(rec.body.data.rows.length, 2);
-    await get(receptionist, `/reports/monitoring${q}&doctorId=${otherDoctor.id}`).expect(403);
+    await get(receptionist, `/reports/month-company-division-mr${q}&doctorId=${otherDoctor.id}`).expect(403);
 
     const filters = await get(mr1, '/reports/filters').expect(200);
     assert.equal(filters.body.data.doctors.length, 2);
-    // The company & employee summary is panel-only since 18 Oct 2026.
-    assert.equal(filters.body.data.reports.length, 6);
-    assert.ok(!filters.body.data.reports.some((r) => r.type === 'company-summary'));
+    assert.deepEqual(
+      filters.body.data.reports.map((r) => r.type),
+      ['doctor-month-visits', 'mcl-summary', 'mcl-missed', 'date-doctors-met', 'doctor-month-status'],
+    );
     // MRs only see their own visits, so they get no company choice.
     assert.deepEqual(filters.body.data.companies, []);
 
-    // Visit details carry the doctor's practice details and nothing private.
-    const details = await get(mr1, `/reports/doctor-visits${q}`).expect(200);
+    // Doctor rows carry the doctor's practice details and nothing private.
+    const details = await get(mr1, `/reports/doctor-month-status${q}`).expect(200);
     assert.deepEqual(
       details.body.data.columns.map((c) => c.key),
-      ['date', 'time', 'doctor', 'specialty', 'clinic', 'city', 'status'],
+      ['month', 'doctor', 'specialty', 'clinic', 'city', 'visits', 'approved', 'completed', 'pending', 'cancelled', 'total'],
     );
     const text = JSON.stringify(details.body.data.rows);
     assert.ok(!text.includes(doctor.mobile) && !/dateOfBirth|dateOfMarriage|mobile/i.test(text));
@@ -279,7 +283,7 @@ describe('Reports', () => {
     }).expect(201);
 
     const q = '?to=' + new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
-    const pdf = await get(doctor, `/reports/mr-wise${q}&format=pdf`)
+    const pdf = await get(doctor, `/reports/status-wise-mr${q}&format=pdf`)
       .buffer(true)
       .parse((res, cb) => {
         const chunks = [];
@@ -288,13 +292,13 @@ describe('Reports', () => {
       })
       .expect(200);
     assert.match(pdf.headers['content-type'], /application\/pdf/);
-    assert.match(pdf.headers['content-disposition'], /attachment; filename="mr-wise_.*\.pdf"/);
+    assert.match(pdf.headers['content-disposition'], /attachment; filename="status-wise-mr_.*\.pdf"/);
     assert.equal(pdf.body.subarray(0, 5).toString('latin1'), '%PDF-');
 
-    await get(doctor, `/reports/mr-wise${q}&format=csv`).expect(400);
+    await get(doctor, `/reports/status-wise-mr${q}&format=csv`).expect(400);
 
-    await get(doctor, '/reports/mr-wise?from=2024-01-01&to=2026-01-01').expect(400);
-    await get(doctor, '/reports/mr-wise?from=2026-02-01&to=2026-01-01').expect(400);
+    await get(doctor, '/reports/status-wise-mr?from=2024-01-01&to=2026-01-01').expect(400);
+    await get(doctor, '/reports/status-wise-mr?from=2026-02-01&to=2026-01-01').expect(400);
     await get(doctor, '/reports/nope').expect(400);
   });
 });

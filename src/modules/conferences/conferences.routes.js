@@ -25,7 +25,9 @@ const conferenceFields = {
   venue: text(200),
   city: text(80),
   specialty: text(80),
-  logoUrl: httpsUrl.optional(),
+  // A pasted https link or an uploaded logo; null removes the logo.
+  logoUrl: httpsUrl.nullable().optional(),
+  logoKey: z.string().regex(/^logos\/[a-f0-9]{32}\.(png|jpg|webp)$/, 'Upload the logo again').nullable().optional(),
   website: httpsUrl.optional(),
   description: text(2000),
   status: z.enum(CONFERENCE_STATUS).default('published'),

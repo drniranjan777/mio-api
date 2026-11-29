@@ -4,7 +4,7 @@ import { notify } from '../notifications/notifications.service.js';
 import { DoctorProfile, ReceptionistProfile } from '../profiles/profile.models.js';
 import { nextCode } from '../users/counter.model.js';
 import { User } from '../users/user.model.js';
-import { ReceptionistAccess } from './receptionistAccess.model.js';
+import { REQUEST_PERMISSIONS, ReceptionistAccess } from './receptionistAccess.model.js';
 
 const withView = (perms) => [...new Set(['view', ...(perms ?? [])])];
 
@@ -197,7 +197,7 @@ async function fileRequest(receptionist, doctorId, req) {
   const now = new Date();
   const inserted = await ReceptionistAccess.updateOne(
     { doctor: doctorId, receptionist: receptionist._id },
-    { $setOnInsert: { status: 'pending', permissions: ['view'], requestedAt: now } },
+    { $setOnInsert: { status: 'pending', permissions: [...REQUEST_PERMISSIONS], requestedAt: now } },
     { upsert: true },
   );
   let before = null;
@@ -317,7 +317,7 @@ export async function requestAccess(mobile, req, target = {}) {
   for (const doctor of doctorIds) {
     const res = await ReceptionistAccess.updateOne(
       { doctor, receptionist: receptionist._id },
-      { $setOnInsert: { status: 'pending', permissions: ['view'], requestedAt: new Date() } },
+      { $setOnInsert: { status: 'pending', permissions: [...REQUEST_PERMISSIONS], requestedAt: new Date() } },
       { upsert: true },
     );
     if (res.upsertedCount) newlyAsked.push(doctor);

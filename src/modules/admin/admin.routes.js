@@ -49,7 +49,7 @@ adminRouter.post(
         name: z.string().trim().min(2).max(120),
         mobile,
         doctorIds: z.array(objectId).max(20).optional(),
-        permissions: z.array(z.enum(PERMISSIONS)).max(4).optional(),
+        permissions: z.array(z.enum(PERMISSIONS)).max(PERMISSIONS.length).optional(),
       })
       .strict(),
   }),
@@ -118,7 +118,7 @@ adminRouter.patch(
   validate({
     params: idParam,
     body: z
-      .object({ status: z.enum(['active', 'inactive']), permissions: z.array(z.enum(PERMISSIONS)).max(4) })
+      .object({ status: z.enum(['active', 'inactive']), permissions: z.array(z.enum(PERMISSIONS)).max(PERMISSIONS.length) })
       .partial()
       .refine((b) => Object.keys(b).length > 0, 'Nothing to update'),
   }),

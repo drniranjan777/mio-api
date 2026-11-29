@@ -223,7 +223,8 @@ describe('Plans: Annual and Quarterly', () => {
     assert.equal((await get(mr, '/subscriptions/me').expect(200)).body.data.current.endsAt, ends);
     assert.deepEqual((await get(mr, '/plans').expect(200)).body.data.map((p) => p.code), ['mr-free-2-months', 'mr-yearly', 'mr-quarterly']);
 
-    // An admin-chosen name is not touched; down restores the rest.
+    // An admin-chosen name is not touched; down restores the rest (15 Nov's migration goes first).
+    await runMigrations('down', { quiet: true });
     await runMigrations('down', { quiet: true });
     assert.equal((await byCode('mr-yearly')).name, 'Yearly');
     assert.equal((await byCode('mr-quarterly')).active, false);

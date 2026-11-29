@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { day, hhmm, mobile, text } from '../../utils/zod.js';
+import { LANGUAGES } from '../users/languages.js';
 import { FEE_RANGES } from './shared.schemas.js';
 
 const req = (max = 120) => z.string().trim().min(1, 'Required').max(max);
@@ -19,9 +20,26 @@ const optDm = z.union([dm, z.literal('').transform(() => undefined)]).optional()
 const optMobile = z.union([mobile, z.literal('').transform(() => undefined)]).optional();
 const email = z.string().trim().toLowerCase().email();
 const pincode = z.string().trim().regex(/^\d{6}$/, 'Enter a 6-digit pin code');
-const url = z.string().trim().url().max(500);
-/** Optional link: the app sends "" for a blank field, so that is treated as not set. */
-const optUrl = z.union([url, z.literal('').transform(() => undefined)]).optional();
+/**
+ * Optional web link (GPS / social). Corrections of 15 Nov 2026: an optional
+ * field must never block the form, so "maps.app.goo.gl/x" gets "https://",
+ * and anything that is still not a web link (or is blank) is left out.
+ */
+export function optionalLink(value) {
+  if (typeof value !== 'string') return undefined;
+  const text = value.trim();
+  if (!text || text.length > 500) return undefined;
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`;
+  try {
+    const link = new URL(withScheme);
+    const host = link.hostname;
+    const looksReal = ['http:', 'https:'].includes(link.protocol) && /\.[a-z]{2,}$/i.test(host) && !/\s/.test(text);
+    return looksReal && withScheme.length <= 500 ? withScheme : undefined;
+  } catch {
+    return undefined;
+  }
+}
+const optUrl = z.preprocess(optionalLink, z.string().max(500).optional()).optional();
 const companyType = z.enum(['all', 'mnc', 'startup']);
 /**
  * One choice in the app's dropdown (All · MNC/Indian MNC only · Startup/New/PCD
@@ -226,7 +244,7 @@ export const doctorAccessRequestBody = z.object({
 
 export const updateMeBody = z.object({ name: text(120) }).strict();
 export const settingsBody = z
-  .object({ notifications: z.boolean(), language: z.enum(['en', 'hi', 'te']) })
+  .object({ notifications: z.boolean(), language: z.enum(LANGUAGES) })
   .partial()
   .strict()
   .refine((b) => Object.keys(b).length > 0, 'Nothing to update');

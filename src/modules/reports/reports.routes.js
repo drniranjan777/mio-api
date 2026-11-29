@@ -18,6 +18,7 @@ const filters = {
   mrId: objectId.optional(),
   specialty: text(80),
   city: text(80),
+  state: text(80),
 };
 
 export const reportsRouter = Router();

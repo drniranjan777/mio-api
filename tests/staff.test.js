@@ -190,14 +190,14 @@ describe('Excel export', () => {
     await post(doctor, '/appointments', { startAt: slot(1), visitor: { name: 'Anita', company: 'Cipla' } }).expect(201);
 
     const q = `?to=${new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10)}&format=xlsx`;
-    const res = await api().get(`${P}/reports/mr-wise${q}`).set(auth(doctor.token)).buffer(true).parse(binary).expect(200);
+    const res = await api().get(`${P}/reports/status-wise-mr${q}`).set(auth(doctor.token)).buffer(true).parse(binary).expect(200);
     assert.match(res.headers['content-type'], /spreadsheetml/);
-    assert.match(res.headers['content-disposition'], /mr-wise_.*\.xlsx"/);
+    assert.match(res.headers['content-disposition'], /status-wise-mr_.*\.xlsx"/);
 
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(res.body);
     const ws = wb.worksheets[0];
-    assert.match(String(ws.getCell('A1').value), /MR-Wise/);
+    assert.match(String(ws.getCell('A1').value), /Status Wise-MR/);
     assert.equal(ws.getCell('A4').value, 'MR Name');
     const names = [ws.getCell('A5').value, ws.getCell('A6').value];
     assert.ok(names.includes('=HYPERLINK("http://evil")'), 'kept as plain text');

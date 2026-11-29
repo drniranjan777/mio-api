@@ -30,6 +30,18 @@ export const IMAGE_RULES = Object.freeze({
     maxRatio: 3.2,
     ratioHint: 'banners must be wide, between 1.6:1 and 3.2:1 (e.g. 1080×490)',
   },
+  // Conference logo (15 Nov 2026): shown in a square box, so any sensible shape.
+  logo: {
+    folder: 'logos',
+    maxBytes: 1024 * 1024,
+    minWidth: 64,
+    minHeight: 64,
+    maxWidth: 3000,
+    maxHeight: 3000,
+    minRatio: 0.25,
+    maxRatio: 4,
+    ratioHint: 'logos must be between 1:4 and 4:1',
+  },
   // Profile photo (app users). The app should resize to ~1024px before upload.
   photo: {
     folder: 'photos',
@@ -61,7 +73,9 @@ export function inspectVideo(buf) {
 }
 
 /** Purposes the admin panel may upload (photos come from the app user themselves). */
-export const ADMIN_IMAGE_PURPOSES = Object.freeze(['banner']);
+export const ADMIN_IMAGE_PURPOSES = Object.freeze(['banner', 'logo']);
+/** Admin section that may upload each purpose. */
+export const PURPOSE_SECTION = Object.freeze({ banner: 'banners', logo: 'conferences' });
 
 const root = () => path.resolve(env.UPLOADS_DIR);
 const KEY_RE = /^[a-z]+\/[a-f0-9]{32}\.(png|jpg|webp|mp4)$/;

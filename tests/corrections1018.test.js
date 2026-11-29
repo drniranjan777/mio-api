@@ -100,7 +100,8 @@ describe('MR report list', () => {
     const mr = await login('mr');
     const types = (await get(mr, '/reports/filters').expect(200)).body.data.reports.map((r) => r.type);
     assert.ok(!types.includes('company-summary'));
-    assert.ok(types.includes('doctor-visits') && types.includes('monthly-visit-dates'));
+    // 15 Nov 2026: the MR app lists the five "My MCL" reports.
+    assert.ok(types.includes('doctor-month-visits') && types.includes('mcl-missed'));
     await get(mr, '/reports/company-summary').expect(403);
 
     const admin = await loginAdmin();
@@ -188,6 +189,7 @@ describe('Plans and Help Desk', () => {
     await db.collection('migrations').insertOne({ name: '20261015-001-ui-changes-oct-2026.js', appliedAt: new Date(1) });
     // Later migrations count as applied, so up/down run the 18 Oct one only.
     await db.collection('migrations').insertOne({ name: '20261111-001-plans-quarterly.js', appliedAt: new Date(2) });
+    await db.collection('migrations').insertOne({ name: '20261115-001-receptionist-availability.js', appliedAt: new Date(3) });
 
     await runMigrations('up', { quiet: true });
     const features = async (code) => (await plans.findOne({ code })).features;

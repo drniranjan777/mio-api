@@ -16,6 +16,8 @@ const conferenceSchema = new Schema(
     city: { type: String, trim: true, maxlength: 80 },
     specialty: { type: String, trim: true, maxlength: 80 },
     logoUrl: { type: String, trim: true, maxlength: 500 },
+    /** Uploaded logo ("logos/….png"); wins over `logoUrl` (15 Nov 2026). */
+    logoKey: { type: String, trim: true, maxlength: 80 },
     website: { type: String, trim: true, maxlength: 500 },
     description: { type: String, trim: true, maxlength: 2000 },
     status: { type: String, enum: CONFERENCE_STATUS, default: 'published' },
