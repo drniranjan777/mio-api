@@ -10,15 +10,28 @@ import { REPORTS } from './reports.service.js';
 import * as reports from './reports.service.js';
 import { adminCan } from '../staff/adminAccess.js';
 
+/**
+ * One value or several (`?state=A&state=B`): the panel's tick-box filters
+ * (Corrections of 30 Nov 2026); the apps still send one.
+ */
+const oneOrMany = (max) =>
+  z
+    .union([z.string(), z.array(z.string()).max(50)])
+    .optional()
+    .transform((v) => {
+      const list = (v === undefined ? [] : [].concat(v)).map((s) => s.trim().slice(0, max)).filter(Boolean);
+      return list.length ? list : undefined;
+    });
+
 const filters = {
   from: isoDate.optional(),
   to: isoDate.optional(),
-  company: text(120),
+  company: oneOrMany(120),
   doctorId: objectId.optional(),
   mrId: objectId.optional(),
-  specialty: text(80),
+  specialty: oneOrMany(80),
   city: text(80),
-  state: text(80),
+  state: oneOrMany(80),
 };
 
 export const reportsRouter = Router();

@@ -219,6 +219,10 @@ export async function daySlots(actor, doctorId, dateStr) {
   }));
   const maxPerDay = profile?.mrCall?.maxPerDay ?? null;
   const dayFull = maxPerDay !== null && taken.length >= maxPerDay;
+  // The doctor's daily maximum caps what is still bookable, not only a full
+  // day (30 Nov 2026: lowering the maximum did not change the count).
+  const free = slots.filter((s) => s.available).length;
+  const remaining = maxPerDay === null ? free : Math.max(0, Math.min(free, maxPerDay - taken.length));
   return {
     date: dateStr,
     /** Sundays are closed for MR appointments: the app shows a notice instead of slots. */
@@ -226,7 +230,7 @@ export async function daySlots(actor, doctorId, dateStr) {
     doctorAvailability: profile?.availability ?? 'manual',
     maxPerDay,
     booked: taken.length,
-    available: dayFull ? 0 : slots.filter((s) => s.available).length,
+    available: remaining,
     slots: dayFull ? slots.map((s) => ({ ...s, available: false })) : slots,
   };
 }

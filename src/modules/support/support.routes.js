@@ -18,6 +18,25 @@ supportRouter.use(authenticate, adminCan('settings'));
 
 supportRouter.get('/', asyncHandler(async (req, res) => ok(res, await support.supportInfo(req.user))));
 
+/** Mio Doctors' social media pages for this user's app (MR profile buttons, 30 Nov 2026). */
+supportRouter.get('/social', asyncHandler(async (req, res) => ok(res, await support.socialPages(req.user))));
+
+const pageLink = z
+  .string()
+  .trim()
+  .url()
+  .max(500)
+  .refine((v) => v.startsWith('https://'), 'Use an https:// link')
+  .nullable();
+const socialSet = z.object(Object.fromEntries(support.SOCIAL_KEYS.map((k) => [k, pageLink]))).partial();
+
+supportRouter.put(
+  '/social',
+  requireRole('admin'),
+  validate({ body: z.object({ mr: socialSet, doctor: socialSet }).partial() }),
+  asyncHandler(async (req, res) => ok(res, await support.updateSocialConfig(req.user, req.body, req))),
+);
+
 supportRouter.put(
   '/',
   requireRole('admin'),

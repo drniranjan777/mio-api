@@ -168,7 +168,9 @@ export const mrProfileBody = z
     division: req(),
     hq: z.object({ name: req(), class: req(40), city: req(), district: req(), state: req(), zone: req(40) }),
     referralMobile: mobile,
-    social: social.optional(),
+    // No `social` for MRs since 30 Nov 2026: their profile buttons open the
+    // Mio Doctors pages set in the admin panel. Older apps still sending it
+    // have it dropped (unknown keys are stripped).
   })
   .superRefine((b, ctx) => {
     if (!b.specialties?.length && !b.specialty) {

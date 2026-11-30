@@ -40,6 +40,31 @@ export async function supportInfo(user) {
   };
 }
 
+// ---- Mio Doctors social media pages (Corrections of 30 Nov 2026) --------------------
+
+export const SOCIAL_KEYS = Object.freeze(['whatsapp', 'youtube', 'linkedin', 'instagram', 'facebook']);
+const EMPTY_SOCIAL = Object.freeze(Object.fromEntries(SOCIAL_KEYS.map((k) => [k, null])));
+
+/** Mio Doctors' own pages, set by admins separately for the MR app and the doctor app. */
+export async function socialConfig() {
+  const row = await AppSetting.findOne({ key: 'social' }).lean();
+  return { mr: { ...EMPTY_SOCIAL, ...(row?.value?.mr ?? {}) }, doctor: { ...EMPTY_SOCIAL, ...(row?.value?.doctor ?? {}) } };
+}
+
+/** Profile social buttons: the Mio Doctors pages for this user's app (receptionists use the doctor set). */
+export async function socialPages(user) {
+  const cfg = await socialConfig();
+  return user.role === 'mr' ? cfg.mr : cfg.doctor;
+}
+
+export async function updateSocialConfig(admin, value, req) {
+  const before = await socialConfig();
+  const next = { mr: { ...before.mr, ...(value.mr ?? {}) }, doctor: { ...before.doctor, ...(value.doctor ?? {}) } };
+  await AppSetting.updateOne({ key: 'social' }, { $set: { value: next, updatedBy: admin._id } }, { upsert: true });
+  await audit({ actor: admin, action: 'settings.social_updated', module: 'support', entityType: 'AppSetting', entityId: 'social', before, after: next, req });
+  return next;
+}
+
 export async function updateSupportConfig(admin, value, req) {
   const before = await supportConfig();
   const next = { ...before, ...value };

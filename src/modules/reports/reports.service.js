@@ -16,6 +16,8 @@ const DAY_MS = 86_400_000;
 const MAX_RANGE_DAYS = 366;
 const MAX_ROWS = 2000;
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Any of the chosen values, ignoring case; a single string still works (30 Nov 2026). */
+const anyOf = (v) => ({ $in: [].concat(v).map((x) => new RegExp(`^${escapeRegex(x)}$`, 'i')) });
 
 /**
  * Report catalogue, in the order the apps list them. `audience` decides who
@@ -106,13 +108,13 @@ async function buildFilter(actor, query) {
   filter.startAt = { $gte: start, $lt: end };
   const dates = { from, to, start, end };
   // An MR's reports cover only their own visits, so there is no company choice for them.
-  if (query.company && actor.role !== 'mr') filter['visitor.company'] = new RegExp(`^${escapeRegex(query.company)}$`, 'i');
+  if (query.company && actor.role !== 'mr') filter['visitor.company'] = anyOf(query.company);
   if (query.specialty || query.city || query.state) {
     const pf = {};
-    if (query.specialty) pf.specialty = new RegExp(`^${escapeRegex(query.specialty)}$`, 'i');
+    if (query.specialty) pf.specialty = anyOf(query.specialty);
     if (query.city) pf['practice.city'] = new RegExp(`^${escapeRegex(query.city)}$`, 'i');
     // Corrections of 15 Nov 2026: state of the doctor's clinic / hospital.
-    if (query.state) pf['practice.state'] = new RegExp(`^${escapeRegex(query.state)}$`, 'i');
+    if (query.state) pf['practice.state'] = anyOf(query.state);
     const ids = await DoctorProfile.find(pf).distinct('user');
     filter.doctor = filter.doctor ? { $in: ids.filter((id) => matchesDoctor(filter.doctor, id)) } : { $in: ids };
   }

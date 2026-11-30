@@ -8,6 +8,7 @@ import { asyncHandler, created, ok } from '../../utils/http.js';
 import { idParam, mobile, objectId, pagination, text } from '../../utils/zod.js';
 import { GRANT_STATUS, PERMISSIONS } from '../access/receptionistAccess.model.js';
 import { ORDER_STATUS } from '../billing/billing.models.js';
+import { socialConfig } from '../support/support.service.js';
 import * as admin from './admin.service.js';
 import * as doctorImport from './doctorImport.js';
 import { moveMobile } from '../recovery/recovery.service.js';
@@ -136,6 +137,7 @@ adminRouter.get(
 
 adminRouter.get('/faqs', adminCan('faqs'), asyncHandler(async (_req, res) => ok(res, await admin.listAllFaqs())));
 adminRouter.get('/settings/support', adminCan('settings'), asyncHandler(async (_req, res) => ok(res, await admin.supportSettings())));
+adminRouter.get('/settings/social', adminCan('settings'), asyncHandler(async (_req, res) => ok(res, await socialConfig())));
 
 adminRouter.get(
   '/audit-logs',
