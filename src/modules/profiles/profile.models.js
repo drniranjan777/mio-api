@@ -28,8 +28,12 @@ const doctorProfileSchema = new Schema(
     consultation: consultationSchema,
     referralMobile: String,
     social: socialSchema,
-    /** auto: MR bookings auto-approved · manual: need approval · unavailable: no new bookings. New doctors start on auto. */
-    availability: { type: String, enum: ['auto', 'manual', 'unavailable'], default: 'auto' },
+    /**
+     * manual = available (MR bookings wait for the doctor / receptionist) ·
+     * unavailable = no new bookings. "auto" (instant approval) was retired on
+     * 30 Nov 2026; it stays in the enum only so old records load.
+     */
+    availability: { type: String, enum: ['auto', 'manual', 'unavailable'], default: 'manual' },
   },
   { timestamps: true },
 );

@@ -39,10 +39,11 @@ describe('Registration', () => {
     const { body: res } = await api().put(`${P}/doctors/me/profile`).set(auth(d.token)).send(body).expect(200);
     assert.equal(res.data.user.role, 'doctor');
     assert.notEqual(res.data.profile.code, 'DR99999');
-    assert.equal(res.data.profile.availability, 'auto');
+    assert.equal(res.data.profile.availability, 'manual');
   });
 
-  it('gives new accounts zero-padded codes and new doctors auto mode', async () => {
+  // New doctors start "Available" (manual): auto approval was retired on 30 Nov 2026.
+  it('gives new accounts zero-padded codes and new doctors available (manual) mode', async () => {
     const d1 = await login('doctor');
     const d2 = await login('doctor');
     const mr = await login('mr');
@@ -50,7 +51,7 @@ describe('Registration', () => {
     assert.equal((await me(d1.token)).code, 'DR00001');
     assert.equal((await me(d2.token)).code, 'DR00002');
     assert.equal((await me(mr.token)).code, 'MR00001');
-    assert.equal((await me(d1.token)).availability, 'auto');
+    assert.equal((await me(d1.token)).availability, 'manual');
   });
 
   it('accepts mobile numbers starting with 5', async () => {

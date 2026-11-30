@@ -73,13 +73,28 @@ export function dayBounds(dateStr) {
   return { start, end: new Date(start.getTime() + 24 * 60 * MINUTE) };
 }
 
+/**
+ * Minutes between slot starts. Corrections of 30 Nov 2026: a doctor who takes
+ * at most N MR appointments a day gets N slots spread evenly over the whole
+ * MR window (e.g. 1:00–5:15 PM, 5 a day → 1:00, 1:51, 2:42, 3:33, 4:24),
+ * never closer than one meeting (15 minutes). No maximum → every 15 minutes.
+ */
+export function slotStep(call) {
+  const window = toMinutes(call.to) - toMinutes(call.from);
+  if (!call.maxPerDay || window <= 0) return call.slotMinutes;
+  return Math.max(call.slotMinutes, Math.floor(window / call.maxPerDay));
+}
+
 /** All slots of a day for a doctor (empty when the doctor doesn't take MR calls that day). */
 export function buildSlots(profile, dateStr) {
   const call = effectiveMrCall(profile);
   const start = localMidnight(dateStr);
   if (!call.days.includes(localParts(start).day)) return [];
+  const step = slotStep(call);
   const slots = [];
-  for (let m = toMinutes(call.from); m + call.slotMinutes <= toMinutes(call.to); m += call.slotMinutes) {
+  for (let m = toMinutes(call.from); m + call.slotMinutes <= toMinutes(call.to); m += step) {
+    // Never more slots than the daily maximum.
+    if (call.maxPerDay && slots.length >= call.maxPerDay) break;
     const startAt = new Date(start.getTime() + m * MINUTE);
     slots.push({ startAt, endAt: new Date(startAt.getTime() + call.slotMinutes * MINUTE), label: formatTime(startAt) });
   }
@@ -96,13 +111,14 @@ export function countFutureSlots(profile, dateStr, now = new Date()) {
   const start = localMidnight(dateStr);
   if (!call.days.includes(localParts(start).day)) return 0;
   const from = toMinutes(call.from);
+  const step = slotStep(call);
   const lastStart = toMinutes(call.to) - call.slotMinutes;
   if (lastStart < from) return 0;
-  const total = Math.floor((lastStart - from) / call.slotMinutes) + 1;
+  const total = Math.min(Math.floor((lastStart - from) / step) + 1, call.maxPerDay || Infinity);
   const elapsed = (now.getTime() - start.getTime()) / MINUTE; // minutes since local midnight
   if (elapsed < from) return total;
   // First slot strictly after now.
-  const firstFuture = Math.floor((elapsed - from) / call.slotMinutes) + 1;
+  const firstFuture = Math.floor((elapsed - from) / step) + 1;
   return Math.max(0, total - firstFuture);
 }
 
@@ -118,7 +134,9 @@ export function assertBookableSlot(profile, startAt, now = new Date()) {
   }
   const from = toMinutes(call.from);
   const to = toMinutes(call.to);
-  const aligned = seconds === 0 && ms === 0 && (minutes - from) % call.slotMinutes === 0;
+  const step = slotStep(call);
+  const aligned =
+    seconds === 0 && ms === 0 && (minutes - from) % step === 0 && (!call.maxPerDay || (minutes - from) / step < call.maxPerDay);
   if (!call.days.includes(day) || minutes < from || minutes + call.slotMinutes > to || !aligned) {
     throw ApiError.unprocessable('The doctor does not take MR appointments at this time', 'SLOT_UNAVAILABLE');
   }

@@ -303,7 +303,7 @@ describe('Receptionist changes the doctor\'s availability', () => {
     const viewOnly = await receptionistOf(doctor, ['view'], 'Meena');
 
     const mine = (await get(allowed, '/receptionists/me/doctors').expect(200)).body.data;
-    assert.deepEqual([mine[0].availability, mine[0].permissions.includes('availability')], ['auto', true]);
+    assert.deepEqual([mine[0].availability, mine[0].permissions.includes('availability')], ['manual', true]);
 
     const url = `/receptionists/me/doctors/${doctor.id}/availability`;
     assert.deepEqual((await patch(allowed, url, { availability: 'unavailable' }).expect(200)).body.data, { availability: 'unavailable' });
@@ -348,6 +348,7 @@ describe('Receptionist changes the doctor\'s availability', () => {
     for (const [i, name] of before.entries()) await db.collection('migrations').insertOne({ name, appliedAt: new Date(i) });
     await runMigrations('up', { quiet: true });
     for (const g of await ReceptionistAccess.find().lean()) assert.deepEqual(g.permissions, ['view', 'book', 'availability']);
+    await runMigrations('down', { quiet: true }); // 30 Nov 2026 (newest) first
     await runMigrations('down', { quiet: true });
     for (const g of await ReceptionistAccess.find().lean()) assert.deepEqual(g.permissions, ['view', 'book']);
   });
@@ -493,7 +494,7 @@ describe('Admin downloads (15 Nov 2026)', () => {
     assert.equal(a.Gender, 'Male');
     assert.equal(a['MR Calls Available On'], 'Mon, Tue, Wed, Thu, Fri, Sat, Sun');
     assert.equal(a['MR Call Appointment Time Slot'], '10:00 AM – 04:00 PM');
-    assert.equal(a['Maximum Number of Appointments'], 20);
+    assert.equal(a['Maximum Number of Appointments'], 24);
     assert.equal(a['Pharma Company Type (Allowed for Making Calls)'], 'All');
     assert.equal(a['New Patient Consultation Fees'], '₹800');
     assert.equal(a['Average Number of Patient Flow/Day'], 60);

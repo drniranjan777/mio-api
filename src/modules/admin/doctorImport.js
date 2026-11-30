@@ -29,7 +29,7 @@ export const DOCTOR_COLUMNS = [
   ['state', 'State'],
   ['district', 'District'],
   ['pincode', '6-digit PIN'],
-  ['availability', 'auto / manual / unavailable (default auto)'],
+  ['availability', 'manual (available) / unavailable (default manual)'],
   ['mr_call_days', 'e.g. Mon|Tue|Wed|Thu|Fri|Sat'],
   ['mr_call_from', 'HH:mm, e.g. 10:00'],
   ['mr_call_to', 'HH:mm, e.g. 16:00'],
@@ -38,7 +38,7 @@ export const DOCTOR_COLUMNS = [
 
 const DEMO_ROWS = [
   ['Dr. Anand Verma', '9000000201', 'Cardiology', 'Hyderabad', 'MBBS, MD', 'male', '14/03/1979', 'anand.verma@example.com', 'TSMC10231', 'hospital', 'Care Hospitals', 'Road No. 1, Banjara Hills', 'Telangana', 'Hyderabad', '500034', 'manual', 'Mon|Tue|Wed|Thu|Fri|Sat', '10:00', '16:00', '20'],
-  ['Dr. Kavya Iyer', '9000000202', 'Dermatology', 'Bengaluru', 'MBBS, DDVL', 'female', '02/11', 'kavya.iyer@example.com', 'KMC55120', 'clinic', 'Skin & You Clinic', '12th Main, Indiranagar', 'Karnataka', 'Bengaluru Urban', '560038', 'auto', 'Mon|Wed|Fri', '11:00', '14:00', '10'],
+  ['Dr. Kavya Iyer', '9000000202', 'Dermatology', 'Bengaluru', 'MBBS, DDVL', 'female', '02/11', 'kavya.iyer@example.com', 'KMC55120', 'clinic', 'Skin & You Clinic', '12th Main, Indiranagar', 'Karnataka', 'Bengaluru Urban', '560038', 'manual', 'Mon|Wed|Fri', '11:00', '14:00', '10'],
   ['Dr. Farhan Siddiqui', '9000000203', 'Diabetology', 'Mumbai', 'MBBS, MD (Medicine)', 'male', '', '', '', 'clinic', 'Sugar Care Clinic', 'Linking Road, Bandra West', 'Maharashtra', 'Mumbai Suburban', '400050', '', '', '', '', ''],
 ];
 
@@ -98,7 +98,9 @@ const rowSchema = z
       .toLowerCase()
       .optional()
       .transform((v) => v || 'manual')
-      .pipe(z.enum(['auto', 'manual', 'unavailable'], { message: 'Use auto, manual or unavailable' })),
+      .pipe(z.enum(['auto', 'manual', 'unavailable'], { message: 'Use manual or unavailable' }))
+      // Auto approval was retired on 30 Nov 2026: "auto" imports as available.
+      .transform((v) => (v === 'auto' ? 'manual' : v)),
     mr_call_days: z
       .string()
       .trim()

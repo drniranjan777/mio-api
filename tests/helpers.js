@@ -92,7 +92,8 @@ export const validDoctorProfile = (name = 'Dr. Rahul Sharma') => ({
 });
 
 export const validDoctorFinal = (receptionistMobile = nextMobile()) => ({
-  mrCall: { days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], from: '10:00', to: '16:00', maxPerDay: 20, companyTypes: ['all'] },
+  // 24 a day over 10:00–16:00 = one slot every 15 minutes, matching slot(n) below.
+  mrCall: { days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], from: '10:00', to: '16:00', maxPerDay: 24, companyTypes: ['all'] },
   contacts: {
     receptionistName: 'Suman Reddy',
     receptionistMobile,

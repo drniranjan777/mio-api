@@ -191,7 +191,8 @@ describe('Code renumbering migration', () => {
     const next = await login('doctor');
     assert.equal(await codeOf(next), 'DR00003');
 
-    // `down` undoes the newest migration only: 15 Nov, 11 Nov, 18 Oct, then this one.
+    // `down` undoes the newest migration only: 30 Nov, 15 Nov, 11 Nov, 18 Oct, then this one.
+    await runMigrations('down', { quiet: true });
     await runMigrations('down', { quiet: true });
     await runMigrations('down', { quiet: true });
     await runMigrations('down', { quiet: true });

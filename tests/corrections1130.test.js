@@ -27,41 +27,88 @@ const dayStr = () => {
   return `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 };
 
-describe('Available MR slots follow the doctor\'s daily maximum', () => {
-  it('caps the count at the maximum minus bookings, and follows a changed maximum', async () => {
-    const doctor = await registeredDoctor({ availability: 'auto' });
-    const mr = await login('mr');
-    const setMax = (maxPerDay) =>
-      put(doctor, '/doctors/me/final', { ...validDoctorFinal(), mrCall: { ...validDoctorFinal().mrCall, maxPerDay } }).expect(200);
-    const slots = async () => (await get(mr, `/doctors/${doctor.id}/slots?date=${dayStr()}`).expect(200)).body.data;
+/** IST "HH:MM" of a slot. */
+const hhmm = (iso) => new Date(new Date(iso).getTime() + 330 * 60_000).toISOString().slice(11, 16);
 
-    // 10:00–16:00 in 15-minute slots = 24 slots, maximum 20.
+describe('MR slots: as many as the doctor\'s daily maximum, spread over the MR hours', () => {
+  it('shows exactly the maximum, spread out; bookings use those times; count follows bookings and changes', async () => {
+    const doctor = await registeredDoctor();
+    const [mr1, mr2, mr3] = await Promise.all([login('mr'), login('mr'), login('mr')]);
+    const setCall = (mrCall) =>
+      put(doctor, '/doctors/me/final', { ...validDoctorFinal(), mrCall: { ...validDoctorFinal().mrCall, ...mrCall } }).expect(200);
+    const slots = async () => (await get(mr1, `/doctors/${doctor.id}/slots?date=${dayStr()}`).expect(200)).body.data;
+
+    // The client's example: 1:00–5:15 PM, 5 a day → 5 slots, not 17.
+    await setCall({ from: '13:00', to: '17:15', maxPerDay: 5 });
     let day = await slots();
-    assert.equal(day.slots.length, 24);
-    assert.equal(day.available, 20);
+    assert.deepEqual(day.slots.map((s) => hhmm(s.startAt)), ['13:00', '13:51', '14:42', '15:33', '16:24']);
+    assert.equal(day.available, 5);
 
-    await setMax(5);
-    day = await slots();
-    assert.deepEqual([day.maxPerDay, day.available], [5, 5]);
-
-    await post(mr, '/appointments', { doctorId: doctor.id, startAt: slot(0) }).expect(201);
-    await post(mr, '/appointments', { doctorId: doctor.id, startAt: slot(1) }).expect(201);
+    // Only those times can be booked.
+    const off = new Date(new Date(day.slots[0].startAt).getTime() + 15 * 60_000).toISOString();
+    assert.equal((await post(mr1, '/appointments', { doctorId: doctor.id, startAt: off }).expect(422)).body.error.code, 'SLOT_UNAVAILABLE');
+    await post(mr1, '/appointments', { doctorId: doctor.id, startAt: day.slots[0].startAt }).expect(201);
+    await post(mr2, '/appointments', { doctorId: doctor.id, startAt: day.slots[2].startAt }).expect(201);
     day = await slots();
     assert.deepEqual([day.booked, day.available], [2, 3]);
+    assert.deepEqual(day.slots.map((s) => s.available), [false, true, false, true, true]);
 
-    await setMax(2);
+    // Maximum lowered to 2: the day is full.
+    await setCall({ from: '13:00', to: '17:15', maxPerDay: 2 });
     day = await slots();
     assert.equal(day.available, 0);
-    assert.ok(day.slots.every((s) => !s.available), 'a full day locks every slot');
+    assert.ok(day.slots.every((s) => !s.available));
+    await post(mr3, '/appointments', { doctorId: doctor.id, startAt: day.slots[1].startAt }).expect(422);
 
-    // Raising it well above the hours is capped by the free slots (24 - 2 booked).
-    await setMax(50);
-    assert.equal((await slots()).available, 22);
+    // 9 AM–5 PM, 20 a day: every 24 minutes over the whole window, 20 slots.
+    await setCall({ from: '09:00', to: '17:00', maxPerDay: 20 });
+    day = await slots();
+    assert.equal(day.slots.length, 20);
+    assert.deepEqual([hhmm(day.slots[1].startAt), hhmm(day.slots[19].startAt)], ['09:24', '16:36']);
+    const beyond = new Date(new Date(day.slots[19].startAt).getTime() + 24 * 60_000).toISOString();
+    assert.equal((await post(mr3, '/appointments', { doctorId: doctor.id, startAt: beyond }).expect(422)).body.error.code, 'SLOT_UNAVAILABLE');
 
-    // The doctor list card says the same.
-    await setMax(4);
-    const list = (await get(mr, `/doctors?date=${dayStr()}`).expect(200)).body.data;
+    // A maximum above what fits in 15-minute steps: every 15 minutes, as before.
+    await setCall({ from: '10:00', to: '11:00', maxPerDay: 10 });
+    day = await slots();
+    assert.deepEqual(day.slots.map((s) => hhmm(s.startAt)), ['10:00', '10:15', '10:30', '10:45']);
+
+    // The doctor list card counts the same way (4 a day, 2 booked).
+    await setCall({ from: '13:00', to: '17:15', maxPerDay: 4 });
+    const list = (await get(mr1, `/doctors?date=${dayStr()}`).expect(200)).body.data;
     assert.equal(list.find((d) => d.id === doctor.id).slotsLeft, 2);
+  });
+});
+
+describe('One appointment per MR per doctor per day; MR bookings wait for approval', () => {
+  it('refuses a second booking (or reschedule) on the same day; other days and doctors are fine', async () => {
+    const [doctor, other] = await Promise.all([registeredDoctor({ availability: 'auto' }), registeredDoctor()]);
+    const mr = await login('mr');
+    const first = (await post(mr, '/appointments', { doctorId: doctor.id, startAt: slot(0) }).expect(201)).body.data;
+    assert.equal(first.status, 'pending', 'never confirmed automatically');
+
+    const again = await post(mr, '/appointments', { doctorId: doctor.id, startAt: slot(2) }).expect(409);
+    assert.equal(again.body.error.code, 'ALREADY_BOOKED_TODAY');
+    await post(mr, '/appointments', { doctorId: other.id, startAt: slot(2) }).expect(201);
+    const nextDay = (await post(mr, '/appointments', { doctorId: doctor.id, startAt: slot(0, 2) }).expect(201)).body.data;
+
+    // Moving the next-day booking onto the first day is refused too.
+    const moved = await post(mr, `/appointments/${nextDay.id}/reschedule`, { startAt: slot(3) });
+    assert.equal(moved.status, 409);
+    assert.equal(moved.body.error.code, 'ALREADY_BOOKED_TODAY');
+
+    // Once the first one is cancelled, the MR may book that day again.
+    await post(mr, `/appointments/${first.id}/cancel`, { reason: 'Changed plan' }).expect(200);
+    await post(mr, '/appointments', { doctorId: doctor.id, startAt: slot(4) }).expect(201);
+
+    // Staff bookings for a walk-in: one per name per day as well; they are confirmed at once.
+    const walkIn = (await post(doctor, '/appointments', { startAt: slot(6), visitor: { name: 'Ravi Kumar', company: 'Cipla' } }).expect(201)).body.data;
+    assert.equal(walkIn.status, 'approved');
+    await post(doctor, '/appointments', { startAt: slot(8), visitor: { name: 'ravi kumar ' } }).expect(409);
+
+    // Only the doctor (or receptionist) approves; the MR cannot.
+    await post(mr, `/appointments/${nextDay.id}/approve`).expect(403);
+    assert.equal((await post(doctor, `/appointments/${nextDay.id}/approve`).expect(200)).body.data.status, 'approved');
   });
 });
 

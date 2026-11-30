@@ -32,7 +32,8 @@ async function receptionistFor(doctor, permissions) {
 }
 
 describe('Booking', () => {
-  it('MR booking is pending for a manual-mode doctor and approved in auto mode', async () => {
+  // 30 Nov 2026: never confirmed automatically, even if an old app asks for "auto".
+  it('MR bookings always wait for approval; older apps asking for auto mode get available', async () => {
     const manual = await registeredDoctor();
     const auto = await registeredDoctor({ availability: 'auto' });
     const mr = await login('mr');
@@ -40,7 +41,9 @@ describe('Booking', () => {
     const a = await book(mr, { doctorId: manual.id, startAt: slot(0) }).expect(201);
     assert.equal(a.body.data.status, 'pending');
     const b = await book(mr, { doctorId: auto.id, startAt: slot(0) }).expect(201);
-    assert.equal(b.body.data.status, 'approved');
+    assert.equal(b.body.data.status, 'pending');
+    const me = (await api().get(`${P}/me`).set(auth(auto.token)).expect(200)).body.data.profile;
+    assert.equal(me.availability, 'manual');
   });
 
   it('prevents double booking of the same slot, including concurrent requests', async () => {
@@ -175,6 +178,7 @@ describe('Workflow rules', () => {
     await book(mr, { doctorId: doctor.id, startAt: slot(0) }).expect(201);
     const date = new Date(new Date(slot(0)).getTime() + 330 * 60_000).toISOString().slice(0, 10);
     const { body } = await api().get(`${P}/doctors/${doctor.id}/slots?date=${date}`).set(auth(mr.token)).expect(200);
+    // 10:00–16:00 with at most 24 a day: 24 slots, 15 minutes apart.
     assert.equal(body.data.slots.length, 24);
     assert.equal(body.data.slots[0].available, false);
     assert.equal(body.data.slots[0].label, '10:00 AM');

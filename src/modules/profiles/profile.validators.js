@@ -133,7 +133,10 @@ export const doctorFinalBody = z.object({
   social: social.optional(),
 });
 
-export const availabilityBody = z.object({ availability: z.enum(['auto', 'manual', 'unavailable']) });
+/** Older apps still send "auto": it now means plain "available" (30 Nov 2026). */
+export const availabilityBody = z.object({
+  availability: z.enum(['auto', 'manual', 'unavailable']).transform((v) => (v === 'auto' ? 'manual' : v)),
+});
 
 // ---- MR ------------------------------------------------------------------------
 

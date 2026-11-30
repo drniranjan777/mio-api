@@ -7,7 +7,7 @@ import { notify } from '../notifications/notifications.service.js';
 import { DoctorProfile, MrProfile } from '../profiles/profile.models.js';
 import { User } from '../users/user.model.js';
 import { ACTIVE_STATUSES, Appointment } from './appointment.model.js';
-import { CLOSED_DAY, assertBookableSlot, buildSlots, dayBounds, formatTime, formatWhen, localParts } from './schedule.js';
+import { CLOSED_DAY, assertBookableSlot, buildSlots, dayBounds, effectiveMrCall, formatTime, formatWhen, localParts, slotStep } from './schedule.js';
 
 /**
  * Permission names map onto receptionist grants:
@@ -209,13 +209,16 @@ export async function daySlots(actor, doctorId, dateStr) {
   const taken = await Appointment.find({ doctor: doctorId, status: { $in: ACTIVE_STATUSES }, startAt: { $gte: start, $lt: end } })
     .select('startAt')
     .lean();
-  const takenSet = new Set(taken.map((a) => a.startAt.getTime()));
+  // A slot is taken when a booking starts inside it (bookings made on the
+  // older 15-minute grid included).
+  const stepMs = slotStep(effectiveMrCall(profile)) * 60_000;
+  const isTaken = (s) => taken.some((a) => a.startAt >= s.startAt && a.startAt.getTime() < s.startAt.getTime() + stepMs);
   const now = Date.now();
   const slots = buildSlots(profile, dateStr).map((s, i) => ({
     number: i + 1,
     startAt: s.startAt,
     label: s.label,
-    available: !takenSet.has(s.startAt.getTime()) && s.startAt.getTime() > now,
+    available: !isTaken(s) && s.startAt.getTime() > now,
   }));
   const maxPerDay = profile?.mrCall?.maxPerDay ?? null;
   const dayFull = maxPerDay !== null && taken.length >= maxPerDay;
@@ -245,6 +248,21 @@ async function assertCapacity(profile, doctorId, startAt, excludeId) {
   if (excludeId) filter._id = { $ne: excludeId };
   if ((await Appointment.countDocuments(filter)) >= maxPerDay) {
     throw ApiError.unprocessable('No more MR appointments are available on this day', 'DAY_FULL');
+  }
+}
+
+/**
+ * One appointment per MR per doctor per day (Corrections of 30 Nov 2026). An
+ * MR booked through the app is matched by account; a walk-in by name.
+ */
+async function assertOnePerDay(doctorId, mrId, visitorName, startAt, excludeId) {
+  const { start, end } = dayBounds(localParts(startAt).dateStr);
+  const filter = { doctor: doctorId, status: { $in: ACTIVE_STATUSES }, startAt: { $gte: start, $lt: end } };
+  if (mrId) filter.mr = mrId;
+  else filter['visitor.name'] = new RegExp(`^${visitorName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+  if (excludeId) filter._id = { $ne: excludeId };
+  if (await Appointment.exists(filter)) {
+    throw ApiError.conflict('This MR already has an appointment with the doctor on this day', 'ALREADY_BOOKED_TODAY');
   }
 }
 
@@ -286,8 +304,11 @@ export async function createAppointment(actor, body, req) {
   } else if (!visitor?.name) {
     throw ApiError.badRequest('MR name is required', [{ path: 'visitor.name', message: 'Required' }], 'VALIDATION_ERROR');
   }
+  await assertOnePerDay(doctorId, mr, visitor.name, startAt);
 
-  const status = actor.role === 'mr' && profile?.availability !== 'auto' ? 'pending' : 'approved';
+  // 30 Nov 2026: an MR's booking always waits for the doctor or receptionist;
+  // their own bookings are confirmed straight away.
+  const status = actor.role === 'mr' ? 'pending' : 'approved';
   const appt = await saveOrConflict(
     new Appointment({
       doctor: doctorId,
@@ -338,8 +359,9 @@ export async function transition(actor, id, action, body = {}, req) {
     const startAt = new Date(body.startAt);
     appt.endAt = assertBookableSlot(profile, startAt);
     await assertCapacity(profile, appt.doctor, startAt, appt._id);
+    await assertOnePerDay(appt.doctor, appt.mr, appt.visitor?.name ?? '', startAt, appt._id);
     appt.startAt = startAt;
-    appt.status = actor.role === 'mr' && profile?.availability !== 'auto' ? 'pending' : 'approved';
+    appt.status = actor.role === 'mr' ? 'pending' : 'approved';
   } else {
     appt.status = rule.to;
   }

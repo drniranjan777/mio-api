@@ -216,9 +216,10 @@ describe('Notifications', () => {
 
   it('marks read, reads all and never exposes another user’s notification', async () => {
     const doctor = await registeredDoctor();
-    const mr = await login('mr');
+    // Two MRs: one MR may book a doctor only once a day (30 Nov 2026).
+    const [mr, mr2] = await Promise.all([login('mr'), login('mr')]);
     await post(mr, '/appointments', { doctorId: doctor.id, startAt: slot(0) }).expect(201);
-    await post(mr, '/appointments', { doctorId: doctor.id, startAt: slot(1) }).expect(201);
+    await post(mr2, '/appointments', { doctorId: doctor.id, startAt: slot(1) }).expect(201);
 
     const list = (await get(doctor, '/notifications').expect(200)).body;
     assert.equal(list.meta.unread, 2);
