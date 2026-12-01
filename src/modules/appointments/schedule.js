@@ -12,12 +12,11 @@ export const DEFAULT_MR_CALL = Object.freeze({
   days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
   from: '10:00',
   to: '16:00',
-  slotMinutes: 15,
   maxPerDay: null,
 });
 
 const offsetMs = () => env.TZ_OFFSET_MINUTES * MINUTE;
-const toMinutes = (hhmm) => {
+export const toMinutes = (hhmm) => {
   const [h, m] = hhmm.split(':').map(Number);
   return h * 60 + m;
 };
@@ -28,7 +27,6 @@ export function effectiveMrCall(profile) {
     days: (c.days?.length ? c.days : DEFAULT_MR_CALL.days).filter((d) => d !== CLOSED_DAY),
     from: c.from ?? DEFAULT_MR_CALL.from,
     to: c.to ?? DEFAULT_MR_CALL.to,
-    slotMinutes: c.slotMinutes ?? DEFAULT_MR_CALL.slotMinutes,
     maxPerDay: c.maxPerDay ?? DEFAULT_MR_CALL.maxPerDay,
   };
 }
@@ -73,72 +71,65 @@ export function dayBounds(dateStr) {
   return { start, end: new Date(start.getTime() + 24 * 60 * MINUTE) };
 }
 
-/**
- * Minutes between slot starts. Corrections of 30 Nov 2026: a doctor who takes
- * at most N MR appointments a day gets N slots spread evenly over the whole
- * MR window (e.g. 1:00–5:15 PM, 5 a day → 1:00, 1:51, 2:42, 3:33, 4:24),
- * never closer than one meeting (15 minutes). No maximum → every 15 minutes.
- */
-export function slotStep(call) {
-  const window = toMinutes(call.to) - toMinutes(call.from);
-  if (!call.maxPerDay || window <= 0) return call.slotMinutes;
-  return Math.max(call.slotMinutes, Math.floor(window / call.maxPerDay));
+/** "13:05" → "01:05 PM". */
+export function formatHhmm(hhmm) {
+  const m = toMinutes(hhmm);
+  const h = Math.floor(m / 60);
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${String(h12).padStart(2, '0')}:${String(m % 60).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 }
 
-/** All slots of a day for a doctor (empty when the doctor doesn't take MR calls that day). */
-export function buildSlots(profile, dateStr) {
-  const call = effectiveMrCall(profile);
+/**
+ * MR time windows of a day (Doctor Slot Management, 1 Dec 2026). No fixed
+ * intervals: a window is a stretch of time with a capacity (null = no
+ * limit), and an MR asks for any minute inside it.
+ *
+ * The doctor's own windows for that date (`MrSlot`) replace the weekly MR
+ * hours; a "day off" entry closes the day; with neither, the weekly MR hours
+ * apply (capacity = the daily maximum).
+ */
+export function windowsFor(profile, customForDay, dateStr) {
   const start = localMidnight(dateStr);
-  if (!call.days.includes(localParts(start).day)) return [];
-  const step = slotStep(call);
-  const slots = [];
-  for (let m = toMinutes(call.from); m + call.slotMinutes <= toMinutes(call.to); m += step) {
-    // Never more slots than the daily maximum.
-    if (call.maxPerDay && slots.length >= call.maxPerDay) break;
-    const startAt = new Date(start.getTime() + m * MINUTE);
-    slots.push({ startAt, endAt: new Date(startAt.getTime() + call.slotMinutes * MINUTE), label: formatTime(startAt) });
+  if (localParts(start).day === CLOSED_DAY) return { windows: [], dayOff: false, custom: false };
+  if (customForDay?.length) {
+    const dayOff = customForDay.some((c) => c.closed);
+    const windows = dayOff
+      ? []
+      : customForDay
+          .filter((c) => !c.closed)
+          .sort((a, b) => toMinutes(a.from) - toMinutes(b.from))
+          .map((c) => ({ id: c._id.toString(), from: c.from, to: c.to, capacity: c.capacity ?? null, note: c.note, source: 'custom' }));
+    return { windows: windows.map((w) => withBounds(w, start)), dayOff, custom: true };
   }
-  return slots;
+  const call = effectiveMrCall(profile);
+  if (!call.days.includes(localParts(start).day)) return { windows: [], dayOff: false, custom: false };
+  const weekly = { id: null, from: call.from, to: call.to, capacity: call.maxPerDay ?? null, source: 'weekly' };
+  return { windows: [withBounds(weekly, start)], dayOff: false, custom: false };
 }
 
-/**
- * Number of slots of `dateStr` that start after `now` — same answer as
- * `buildSlots(...).filter(s => s.startAt > now).length`, without building
- * them (directory cards need only the count, for many doctors per request).
- */
-export function countFutureSlots(profile, dateStr, now = new Date()) {
-  const call = effectiveMrCall(profile);
-  const start = localMidnight(dateStr);
-  if (!call.days.includes(localParts(start).day)) return 0;
-  const from = toMinutes(call.from);
-  const step = slotStep(call);
-  const lastStart = toMinutes(call.to) - call.slotMinutes;
-  if (lastStart < from) return 0;
-  const total = Math.min(Math.floor((lastStart - from) / step) + 1, call.maxPerDay || Infinity);
-  const elapsed = (now.getTime() - start.getTime()) / MINUTE; // minutes since local midnight
-  if (elapsed < from) return total;
-  // First slot strictly after now.
-  const firstFuture = Math.floor((elapsed - from) / step) + 1;
-  return Math.max(0, total - firstFuture);
+function withBounds(w, midnight) {
+  const startAt = new Date(midnight.getTime() + toMinutes(w.from) * MINUTE);
+  const endAt = new Date(midnight.getTime() + toMinutes(w.to) * MINUTE);
+  return { ...w, startAt, endAt, label: `${formatHhmm(w.from)} - ${formatHhmm(w.to)}` };
 }
 
-/** Throws unless `startAt` is a future, grid-aligned slot inside the doctor's MR call window. */
-export function assertBookableSlot(profile, startAt, now = new Date()) {
-  const call = effectiveMrCall(profile);
+/** Throws unless `startAt` is a future time (whole minute) that is not on a Sunday. */
+export function assertFutureTime(startAt, now = new Date()) {
   if (startAt.getTime() <= now.getTime()) {
-    throw ApiError.unprocessable('Please choose a future time slot', 'SLOT_IN_PAST');
+    throw ApiError.unprocessable('Please choose a future time', 'SLOT_IN_PAST');
   }
-  const { day, minutes, seconds, ms } = localParts(startAt);
+  const { day, seconds, ms } = localParts(startAt);
   if (day === CLOSED_DAY) {
     throw ApiError.unprocessable('MR appointments cannot be booked on Sundays', 'SUNDAY_CLOSED');
   }
-  const from = toMinutes(call.from);
-  const to = toMinutes(call.to);
-  const step = slotStep(call);
-  const aligned =
-    seconds === 0 && ms === 0 && (minutes - from) % step === 0 && (!call.maxPerDay || (minutes - from) / step < call.maxPerDay);
-  if (!call.days.includes(day) || minutes < from || minutes + call.slotMinutes > to || !aligned) {
-    throw ApiError.unprocessable('The doctor does not take MR appointments at this time', 'SLOT_UNAVAILABLE');
+  if (seconds !== 0 || ms !== 0) {
+    throw ApiError.unprocessable('Please choose a time in whole minutes', 'SLOT_UNAVAILABLE');
   }
-  return new Date(startAt.getTime() + call.slotMinutes * MINUTE);
+}
+
+/** The window `startAt` falls in (from ≤ time < to), or a SLOT_UNAVAILABLE error. */
+export function windowAt(windows, startAt) {
+  const w = windows.find((x) => startAt >= x.startAt && startAt < x.endAt);
+  if (!w) throw ApiError.unprocessable('The doctor does not take MR appointments at this time', 'SLOT_UNAVAILABLE');
+  return w;
 }

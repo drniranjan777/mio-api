@@ -38,7 +38,8 @@ export const mrCallSchema = new Schema(
     days: [{ type: String, enum: DAYS }],
     from: String, // "HH:mm" local time
     to: String,
-    slotMinutes: { type: Number, default: 15 },
+    /** Old fixed slot length; no longer used (1 Dec 2026). */
+    slotMinutes: Number,
     maxPerDay: Number,
     companyTypes: [{ type: String, enum: COMPANY_TYPES }],
   },

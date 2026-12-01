@@ -155,12 +155,20 @@ export async function filterOptions(actor) {
 
 // ---- Report builders --------------------------------------------------------------
 
+/**
+ * Report columns group the newer statuses (1 Dec 2026): a time moved by the
+ * doctor's side ("rescheduled") is confirmed, so it counts as approved; a
+ * rejected request counts with the cancelled ones, as it always did.
+ */
+const STATUS_GROUP = { approved: ['approved', 'rescheduled'], cancelled: ['cancelled', 'rejected'] };
+const statusIn = (s) => ({ $in: ['$status', STATUS_GROUP[s] ?? [s]] });
+
 const statusCounts = {
   visits: { $sum: 1 },
-  approved: { $sum: { $cond: [{ $eq: ['$status', 'approved'] }, 1, 0] } },
-  pending: { $sum: { $cond: [{ $eq: ['$status', 'pending'] }, 1, 0] } },
-  completed: { $sum: { $cond: [{ $eq: ['$status', 'completed'] }, 1, 0] } },
-  cancelled: { $sum: { $cond: [{ $eq: ['$status', 'cancelled'] }, 1, 0] } },
+  approved: { $sum: { $cond: [statusIn('approved'), 1, 0] } },
+  pending: { $sum: { $cond: [statusIn('pending'), 1, 0] } },
+  completed: { $sum: { $cond: [statusIn('completed'), 1, 0] } },
+  cancelled: { $sum: { $cond: [statusIn('cancelled'), 1, 0] } },
 };
 const statusColumns = [
   ['visits', 'Visits'],
@@ -221,7 +229,7 @@ function doctorCells(id, names, byDoc) {
 // A "visit" is an approved or completed appointment; pending and cancelled
 // ones are shown in their own columns but never counted as visits.
 
-const VISIT = ['approved', 'completed'];
+const VISIT = ['approved', 'rescheduled', 'completed'];
 const isVisit = { $in: ['$status', VISIT] };
 const monthOf = () => ({ $dateToString: { format: '%Y-%m', date: '$startAt', timezone: tz() } });
 const dayOf = () => ({ $dateToString: { format: '%Y-%m-%d', date: '$startAt', timezone: tz() } });
@@ -231,7 +239,7 @@ export const monthLabel = (ym) => `${MONTH_NAMES[Number(ym.slice(5, 7)) - 1]} ${
 /** ["2026-11-24", "2026-11-03"] → "03, 24" (day of the month, in order). */
 const dayList = (days) => [...new Set(days)].sort().map((d) => d.slice(8)).join(', ');
 const when = (cond) => ({ $sum: { $cond: [cond, 1, 0] } });
-const hasStatus = (s) => ({ $eq: ['$status', s] });
+const hasStatus = statusIn;
 
 const visitCounts = {
   visits: when(isVisit),
@@ -663,7 +671,7 @@ const BUILDERS = {
 
   async 'monthly-visit-dates'(filter) {
     const rows = await Appointment.aggregate([
-      { $match: { ...filter, status: { $ne: 'cancelled' } } },
+      { $match: { ...filter, status: { $nin: ['cancelled', 'rejected'] } } },
       {
         $group: {
           _id: {
@@ -753,7 +761,7 @@ const BUILDERS = {
 
   async 'time-management'(filter) {
     const rows = await Appointment.aggregate([
-      { $match: { ...filter, status: { $ne: 'cancelled' } } },
+      { $match: { ...filter, status: { $nin: ['cancelled', 'rejected'] } } },
       { $group: { _id: { $hour: { date: '$startAt', timezone: tz() } }, visits: { $sum: 1 }, minutes: { $sum: { $divide: [{ $subtract: ['$endAt', '$startAt'] }, 60000] } } } },
       { $sort: { _id: 1 } },
     ]);

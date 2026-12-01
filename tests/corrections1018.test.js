@@ -191,6 +191,7 @@ describe('Plans and Help Desk', () => {
     await db.collection('migrations').insertOne({ name: '20261111-001-plans-quarterly.js', appliedAt: new Date(2) });
     await db.collection('migrations').insertOne({ name: '20261115-001-receptionist-availability.js', appliedAt: new Date(3) });
     await db.collection('migrations').insertOne({ name: '20261130-001-no-auto-approval.js', appliedAt: new Date(4) });
+    await db.collection('migrations').insertOne({ name: '20261201-001-flexible-mr-slots.js', appliedAt: new Date(5) });
 
     await runMigrations('up', { quiet: true });
     const features = async (code) => (await plans.findOne({ code })).features;

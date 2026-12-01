@@ -297,6 +297,7 @@ describe('Banner permissions & locations', () => {
     await runMigrations('down', { quiet: true });
     await runMigrations('down', { quiet: true });
     await runMigrations('down', { quiet: true });
+    await runMigrations('down', { quiet: true });
     const names = (await mongoose.connection.db.listCollections().toArray()).map((c) => c.name);
     assert.ok(!names.includes('locations') && !names.includes('banners'));
     await runMigrations('up', { quiet: true });

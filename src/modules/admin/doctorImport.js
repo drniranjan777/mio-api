@@ -261,7 +261,7 @@ async function createDoctor(admin, d) {
         pincode: d.pincode,
       },
       ...(d.mr_call_days && {
-        mrCall: { days: d.mr_call_days, from: d.mr_call_from, to: d.mr_call_to, slotMinutes: 15, maxPerDay: d.max_mr_per_day, companyTypes: ['all'] },
+        mrCall: { days: d.mr_call_days, from: d.mr_call_from, to: d.mr_call_to, maxPerDay: d.max_mr_per_day, companyTypes: ['all'] },
       }),
       availability: d.availability,
     });

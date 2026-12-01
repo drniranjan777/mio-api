@@ -2,8 +2,14 @@ import mongoose from 'mongoose';
 
 const { Schema } = mongoose;
 
-export const APPOINTMENT_STATUS = Object.freeze(['pending', 'approved', 'cancelled', 'completed']);
-export const ACTIVE_STATUSES = Object.freeze(['pending', 'approved']);
+/**
+ * pending → approved | rejected | rescheduled (doctor's side set another time:
+ * confirmed at that time) → completed; cancelled at any active stage.
+ */
+export const APPOINTMENT_STATUS = Object.freeze(['pending', 'approved', 'rescheduled', 'rejected', 'cancelled', 'completed']);
+export const ACTIVE_STATUSES = Object.freeze(['pending', 'approved', 'rescheduled']);
+/** Confirmed by the doctor's side (approved, or moved by them to a new time). */
+export const CONFIRMED_STATUSES = Object.freeze(['approved', 'rescheduled']);
 
 const actorSchema = new Schema(
   { user: { type: Schema.Types.ObjectId, ref: 'User' }, role: String },
@@ -20,8 +26,10 @@ const appointmentSchema = new Schema(
       company: { type: String, trim: true },
       division: { type: String, trim: true },
     },
+    /** The requested (or agreed) meeting time — any minute, no fixed grid. */
     startAt: { type: Date, required: true },
-    endAt: { type: Date, required: true },
+    /** Only on bookings made on the old fixed-length slots (before 1 Dec 2026). */
+    endAt: Date,
     status: { type: String, enum: APPOINTMENT_STATUS, required: true },
     purpose: { type: String, trim: true, maxlength: 200 },
     note: { type: String, trim: true, maxlength: 500 },
@@ -50,10 +58,10 @@ const appointmentSchema = new Schema(
 appointmentSchema.index({ doctor: 1, startAt: 1 });
 appointmentSchema.index({ mr: 1, startAt: 1 });
 appointmentSchema.index({ status: 1, startAt: 1 });
-// One active booking per doctor per slot — race-safe double-booking guard.
+// One active booking per doctor per start time — race-safe double-booking guard.
 appointmentSchema.index(
   { doctor: 1, startAt: 1 },
-  { unique: true, name: 'uniq_active_slot', partialFilterExpression: { status: { $in: ['pending', 'approved'] } } },
+  { unique: true, name: 'uniq_active_time', partialFilterExpression: { status: { $in: ['pending', 'approved', 'rescheduled'] } } },
 );
 
 export const Appointment = mongoose.model('Appointment', appointmentSchema);

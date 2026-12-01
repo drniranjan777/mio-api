@@ -4,7 +4,7 @@ import { env } from '../../config/env.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { paging } from '../../utils/http.js';
 import { PERMISSIONS, ReceptionistAccess } from '../access/receptionistAccess.model.js';
-import { Appointment } from '../appointments/appointment.model.js';
+import { ACTIVE_STATUSES, Appointment } from '../appointments/appointment.model.js';
 import { dayBounds, localParts } from '../appointments/schedule.js';
 import { AuditLog, audit } from '../audit/audit.js';
 import { revokeAllSessions } from '../auth/token.service.js';
@@ -31,7 +31,7 @@ export async function dashboard() {
   const [usersByRole, todayByStatus, upcomingWeek, openTickets, activeSubs, revenue, newUsers, pendingAccess, trend] = await Promise.all([
     User.aggregate([{ $match: { role: { $ne: 'admin' } } }, { $group: { _id: { role: '$role', status: '$status' }, n: { $sum: 1 } } }]),
     Appointment.aggregate([{ $match: { startAt: { $gte: todayStart, $lt: todayEnd } } }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
-    Appointment.countDocuments({ startAt: { $gte: todayStart, $lt: weekEnd }, status: { $in: ['pending', 'approved'] } }),
+    Appointment.countDocuments({ startAt: { $gte: todayStart, $lt: weekEnd }, status: { $in: ACTIVE_STATUSES } }),
     HelpTicket.countDocuments({ status: { $in: ['open', 'in_progress'] } }),
     Subscription.countDocuments({ status: 'active', $or: [{ endsAt: null }, { endsAt: { $gt: new Date() } }] }),
     PaymentOrder.aggregate([{ $match: { status: 'paid', paidAt: { $gte: monthStart } } }, { $group: { _id: null, paise: { $sum: '$amountPaise' }, n: { $sum: 1 } } }]),

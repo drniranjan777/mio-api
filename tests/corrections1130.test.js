@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it } from 'node:test';
 
-import { P, api, auth, bookableDay, login, loginAdmin, nextMobile, registeredDoctor, reset, setup, slot, teardown, validDoctorFinal } from './helpers.js';
+import { P, api, auth, bookableDay, login, loginAdmin, loginReceptionist, nextMobile, registeredDoctor, reset, setup, slot, teardown, validDoctorFinal } from './helpers.js';
 import { seedCatalog } from '../scripts/catalog.js';
 import { Appointment } from '../src/modules/appointments/appointment.model.js';
 import { MrProfile } from '../src/modules/profiles/profile.models.js';
@@ -27,56 +27,108 @@ const dayStr = () => {
   return `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 };
 
-/** IST "HH:MM" of a slot. */
-const hhmm = (iso) => new Date(new Date(iso).getTime() + 330 * 60_000).toISOString().slice(11, 16);
+/** UTC ISO of an IST "HH:MM" on the test day. */
+const atIst = (t) => {
+  const [y, m, d] = bookableDay(1);
+  return new Date(Date.UTC(y, m, d, Number(t.slice(0, 2)), Number(t.slice(3))) - 330 * 60_000).toISOString();
+};
 
-describe('MR slots: as many as the doctor\'s daily maximum, spread over the MR hours', () => {
-  it('shows exactly the maximum, spread out; bookings use those times; count follows bookings and changes', async () => {
+describe('Doctor Slot Management: no fixed intervals, MRs ask for a time', () => {
+  it('weekly MR hours are one window; MRs ask for any minute; the maximum caps it', async () => {
     const doctor = await registeredDoctor();
     const [mr1, mr2, mr3] = await Promise.all([login('mr'), login('mr'), login('mr')]);
     const setCall = (mrCall) =>
       put(doctor, '/doctors/me/final', { ...validDoctorFinal(), mrCall: { ...validDoctorFinal().mrCall, ...mrCall } }).expect(200);
-    const slots = async () => (await get(mr1, `/doctors/${doctor.id}/slots?date=${dayStr()}`).expect(200)).body.data;
+    const day = async () => (await get(mr1, `/doctors/${doctor.id}/slots?date=${dayStr()}`).expect(200)).body.data;
 
-    // The client's example: 1:00–5:15 PM, 5 a day → 5 slots, not 17.
+    // The client's example: 1:00–5:15 PM, 5 a day → one window of 5, not 17 slots.
     await setCall({ from: '13:00', to: '17:15', maxPerDay: 5 });
-    let day = await slots();
-    assert.deepEqual(day.slots.map((s) => hhmm(s.startAt)), ['13:00', '13:51', '14:42', '15:33', '16:24']);
-    assert.equal(day.available, 5);
+    let d = await day();
+    assert.deepEqual(d.windows.map((w) => [w.label, w.capacity, w.remaining]), [['01:00 PM - 05:15 PM', 5, 5]]);
 
-    // Only those times can be booked.
-    const off = new Date(new Date(day.slots[0].startAt).getTime() + 15 * 60_000).toISOString();
-    assert.equal((await post(mr1, '/appointments', { doctorId: doctor.id, startAt: off }).expect(422)).body.error.code, 'SLOT_UNAVAILABLE');
-    await post(mr1, '/appointments', { doctorId: doctor.id, startAt: day.slots[0].startAt }).expect(201);
-    await post(mr2, '/appointments', { doctorId: doctor.id, startAt: day.slots[2].startAt }).expect(201);
-    day = await slots();
-    assert.deepEqual([day.booked, day.available], [2, 3]);
-    assert.deepEqual(day.slots.map((s) => s.available), [false, true, false, true, true]);
+    const a = (await post(mr1, '/appointments', { doctorId: doctor.id, startAt: atIst('13:07') }).expect(201)).body.data;
+    assert.deepEqual([a.status, a.timeLabel], ['pending', '01:07 PM']);
+    await post(mr2, '/appointments', { doctorId: doctor.id, startAt: atIst('16:52') }).expect(201);
+    assert.equal((await post(mr3, '/appointments', { doctorId: doctor.id, startAt: atIst('17:15') }).expect(422)).body.error.code, 'SLOT_UNAVAILABLE');
+    d = await day();
+    assert.deepEqual([d.booked, d.available, d.busy.map((b) => b.label)], [2, 3, ['01:07 PM', '04:52 PM']]);
 
-    // Maximum lowered to 2: the day is full.
+    // Maximum lowered to 2: no room left.
     await setCall({ from: '13:00', to: '17:15', maxPerDay: 2 });
-    day = await slots();
-    assert.equal(day.available, 0);
-    assert.ok(day.slots.every((s) => !s.available));
-    await post(mr3, '/appointments', { doctorId: doctor.id, startAt: day.slots[1].startAt }).expect(422);
-
-    // 9 AM–5 PM, 20 a day: every 24 minutes over the whole window, 20 slots.
-    await setCall({ from: '09:00', to: '17:00', maxPerDay: 20 });
-    day = await slots();
-    assert.equal(day.slots.length, 20);
-    assert.deepEqual([hhmm(day.slots[1].startAt), hhmm(day.slots[19].startAt)], ['09:24', '16:36']);
-    const beyond = new Date(new Date(day.slots[19].startAt).getTime() + 24 * 60_000).toISOString();
-    assert.equal((await post(mr3, '/appointments', { doctorId: doctor.id, startAt: beyond }).expect(422)).body.error.code, 'SLOT_UNAVAILABLE');
-
-    // A maximum above what fits in 15-minute steps: every 15 minutes, as before.
-    await setCall({ from: '10:00', to: '11:00', maxPerDay: 10 });
-    day = await slots();
-    assert.deepEqual(day.slots.map((s) => hhmm(s.startAt)), ['10:00', '10:15', '10:30', '10:45']);
+    d = await day();
+    assert.deepEqual([d.available, d.windows[0].available], [0, false]);
+    assert.equal((await post(mr3, '/appointments', { doctorId: doctor.id, startAt: atIst('14:00') }).expect(422)).body.error.code, 'DAY_FULL');
 
     // The doctor list card counts the same way (4 a day, 2 booked).
     await setCall({ from: '13:00', to: '17:15', maxPerDay: 4 });
     const list = (await get(mr1, `/doctors?date=${dayStr()}`).expect(200)).body.data;
-    assert.equal(list.find((d) => d.id === doctor.id).slotsLeft, 2);
+    assert.equal(list.find((x) => x.id === doctor.id).slotsLeft, 2);
+  });
+
+  it('the doctor sets their own windows for a date: create, edit, delete, day off', async () => {
+    const doctor = await registeredDoctor(); // weekly 10:00–16:00, 24 a day
+    const [mr1, mr2] = await Promise.all([login('mr'), login('mr')]);
+    const date = dayStr();
+    const day = async () => (await get(mr1, `/doctors/${doctor.id}/slots?date=${date}`).expect(200)).body.data;
+
+    // Own windows replace the weekly hours.
+    let d = (await post(doctor, '/mr-slots', { date, from: '09:10', to: '09:50', capacity: 2 }).expect(201)).body.data;
+    assert.deepEqual([d.custom, d.windows.map((w) => w.label)], [true, ['09:10 AM - 09:50 AM']]);
+    d = (await post(doctor, '/mr-slots', { date, from: '18:00', to: '19:30', capacity: 1, note: 'After OPD' }).expect(201)).body.data;
+    assert.equal(d.windows.length, 2);
+    assert.equal((await post(doctor, '/mr-slots', { date, from: '09:40', to: '10:30', capacity: 1 }).expect(409)).body.error.code, 'SLOT_OVERLAP');
+    await post(doctor, '/mr-slots', { date, from: '11:00', to: '10:00', capacity: 1 }).expect(400);
+    await post(mr1, '/mr-slots', { doctorId: doctor.id, date, from: '12:00', to: '13:00', capacity: 1 }).expect(403);
+
+    // The weekly 10:00 is gone; 09:23 and 18:45 are fine; the 18:00 window takes one.
+    assert.equal((await post(mr1, '/appointments', { doctorId: doctor.id, startAt: atIst('10:00') }).expect(422)).body.error.code, 'SLOT_UNAVAILABLE');
+    await post(mr1, '/appointments', { doctorId: doctor.id, startAt: atIst('09:23') }).expect(201);
+    await post(mr2, '/appointments', { doctorId: doctor.id, startAt: atIst('18:45') }).expect(201);
+    const [morning, evening] = (await day()).windows;
+    assert.deepEqual([morning.remaining, evening.remaining, evening.available], [1, 0, false]);
+
+    // Edits and deletes may not strand a booking.
+    assert.equal((await put(doctor, `/mr-slots/${morning.id}`, { from: '09:30', to: '09:50', capacity: 2 }).expect(409)).body.error.code, 'SLOT_HAS_REQUESTS');
+    assert.equal((await put(doctor, `/mr-slots/${evening.id}`, { from: '18:00', to: '19:30', capacity: 0 }).expect(400)).status, 400);
+    await put(doctor, `/mr-slots/${morning.id}`, { from: '09:00', to: '10:15', capacity: 3 }).expect(200);
+    assert.equal((await api().delete(`${P}/mr-slots/${evening.id}`).set(auth(doctor.token)).expect(409)).body.error.code, 'SLOT_HAS_REQUESTS');
+    assert.equal((await post(doctor, '/mr-slots/day-off', { date, off: true }).expect(409)).body.error.code, 'SLOT_HAS_REQUESTS');
+
+    // A date without bookings: deleting its only window leaves the day off (not the weekly hours).
+    const other = (() => {
+      const [y, m, dd] = bookableDay(2);
+      return `${y}-${String(m + 1).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+    })();
+    const w = (await post(doctor, '/mr-slots', { date: other, from: '15:00', to: '15:30', capacity: 1 }).expect(201)).body.data.windows[0];
+    d = (await api().delete(`${P}/mr-slots/${w.id}`).set(auth(doctor.token)).expect(200)).body.data;
+    assert.deepEqual([d.dayOff, d.windows.length], [true, 0]);
+    d = (await post(doctor, '/mr-slots/day-off', { date: other, off: false }).expect(200)).body.data;
+    assert.deepEqual([d.dayOff, d.custom, d.windows[0].label], [false, false, '10:00 AM - 04:00 PM']);
+
+    // A receptionist allowed to book for the doctor may manage the windows too.
+    const mobile = nextMobile();
+    await post(doctor, '/doctors/me/receptionists', { name: 'Priya', mobile, permissions: ['view', 'book'] }).expect(201);
+    const rec = await loginReceptionist(mobile);
+    await post(rec, '/mr-slots', { doctorId: doctor.id, date: other, from: '12:00', to: '12:40', capacity: 2 }).expect(201);
+  });
+
+  it('the doctor approves, rejects or sets another time; the MR may ask again', async () => {
+    const doctor = await registeredDoctor();
+    const [mr1, mr2] = await Promise.all([login('mr'), login('mr')]);
+    const a = (await post(mr1, '/appointments', { doctorId: doctor.id, startAt: atIst('10:20') }).expect(201)).body.data;
+    const b = (await post(mr2, '/appointments', { doctorId: doctor.id, startAt: atIst('11:05') }).expect(201)).body.data;
+
+    assert.equal((await post(doctor, `/appointments/${b.id}/reject`, { reason: 'In surgery' }).expect(200)).body.data.status, 'rejected');
+    // The doctor's side may pick any time (even outside the MR hours): confirmed at once.
+    const moved = (await post(doctor, `/appointments/${a.id}/reschedule`, { startAt: atIst('17:40') }).expect(200)).body.data;
+    assert.deepEqual([moved.status, moved.timeLabel, moved.can.complete], ['rescheduled', '05:40 PM', true]);
+    // The MR asks for another time: back to pending, inside the MR hours only.
+    assert.equal((await post(mr1, `/appointments/${a.id}/reschedule`, { startAt: atIst('17:50') })).status, 422);
+    const again = (await post(mr1, `/appointments/${a.id}/reschedule`, { startAt: atIst('12:12') }).expect(200)).body.data;
+    assert.deepEqual([again.status, again.timeLabel], ['pending', '12:12 PM']);
+    await post(doctor, `/appointments/${a.id}/approve`).expect(200);
+    const list = (await get(doctor, '/appointments?status=rejected').expect(200)).body.data;
+    assert.deepEqual(list.map((x) => x.id), [b.id]);
   });
 });
 

@@ -227,6 +227,7 @@ describe('Plans: Annual and Quarterly', () => {
     await runMigrations('down', { quiet: true });
     await runMigrations('down', { quiet: true });
     await runMigrations('down', { quiet: true });
+    await runMigrations('down', { quiet: true });
     assert.equal((await byCode('mr-yearly')).name, 'Yearly');
     assert.equal((await byCode('mr-quarterly')).active, false);
     assert.equal((await byCode('mr-monthly')).active, true);

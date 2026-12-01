@@ -58,14 +58,19 @@ describe('Booking', () => {
     assert.equal(results.find((r) => r.status === 409).body.error.code, 'SLOT_TAKEN');
   });
 
-  it('rejects slots in the past, off-grid or outside MR hours', async () => {
+  it('takes any minute inside the MR hours; refuses the past, part minutes and times outside the hours', async () => {
     const doctor = await registeredDoctor();
-    const mr = await login('mr');
+    const [mr, mr2] = await Promise.all([login('mr'), login('mr')]);
     const past = new Date(Date.now() - 3_600_000).toISOString();
     assert.equal((await book(mr, { doctorId: doctor.id, startAt: past }).expect(422)).body.error.code, 'SLOT_IN_PAST');
-    const offGrid = new Date(new Date(slot(0)).getTime() + 7 * 60_000).toISOString();
-    assert.equal((await book(mr, { doctorId: doctor.id, startAt: offGrid }).expect(422)).body.error.code, 'SLOT_UNAVAILABLE');
+    const partMinute = new Date(new Date(slot(0)).getTime() + 7 * 60_000 + 30_000).toISOString();
+    assert.equal((await book(mr, { doctorId: doctor.id, startAt: partMinute }).expect(422)).body.error.code, 'SLOT_UNAVAILABLE');
     assert.equal((await book(mr, { doctorId: doctor.id, startAt: slot(40) }).expect(422)).body.error.code, 'SLOT_UNAVAILABLE');
+    // No fixed 15-minute grid: 10:07 is fine; the same minute twice is not.
+    const odd = new Date(new Date(slot(0)).getTime() + 7 * 60_000).toISOString();
+    const a = (await book(mr, { doctorId: doctor.id, startAt: odd }).expect(201)).body.data;
+    assert.deepEqual([a.timeLabel, a.endAt], ['10:07 AM', undefined]);
+    assert.equal((await book(mr2, { doctorId: doctor.id, startAt: odd }).expect(409)).body.error.code, 'SLOT_TAKEN');
   });
 
   it('blocks bookings while the doctor is unavailable', async () => {
@@ -172,16 +177,17 @@ describe('Workflow rules', () => {
     assert.equal(list.body.data.length, 0);
   });
 
-  it('returns the day slot grid with taken slots marked', async () => {
+  it("returns the day's MR window with what is left and the times already asked for", async () => {
     const doctor = await registeredDoctor();
     const mr = await login('mr');
     await book(mr, { doctorId: doctor.id, startAt: slot(0) }).expect(201);
     const date = new Date(new Date(slot(0)).getTime() + 330 * 60_000).toISOString().slice(0, 10);
     const { body } = await api().get(`${P}/doctors/${doctor.id}/slots?date=${date}`).set(auth(mr.token)).expect(200);
-    // 10:00–16:00 with at most 24 a day: 24 slots, 15 minutes apart.
-    assert.equal(body.data.slots.length, 24);
-    assert.equal(body.data.slots[0].available, false);
-    assert.equal(body.data.slots[0].label, '10:00 AM');
-    assert.equal(body.data.booked, 1);
+    // 10:00–16:00, at most 24 a day: one window, no fixed slots.
+    assert.equal(body.data.windows.length, 1);
+    const [w] = body.data.windows;
+    assert.deepEqual([w.label, w.capacity, w.booked, w.remaining, w.available, w.source], ['10:00 AM - 04:00 PM', 24, 1, 23, true, 'weekly']);
+    assert.deepEqual(body.data.busy.map((b) => b.label), ['10:00 AM']);
+    assert.deepEqual([body.data.booked, body.data.available], [1, 23]);
   });
 });

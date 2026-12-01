@@ -3,7 +3,8 @@ import { ApiError } from '../../utils/ApiError.js';
 import { paging } from '../../utils/http.js';
 import { receptionistCan } from '../access/access.service.js';
 import { ACTIVE_STATUSES, Appointment } from '../appointments/appointment.model.js';
-import { countFutureSlots, dayBounds, localParts } from '../appointments/schedule.js';
+import { MrSlot } from '../appointments/mrSlot.model.js';
+import { dayBounds, localParts, windowsFor } from '../appointments/schedule.js';
 import { McLEntry } from '../mcl/mcl.model.js';
 import { DoctorProfile } from '../profiles/profile.models.js';
 import { User } from '../users/user.model.js';
@@ -71,21 +72,30 @@ const card = (user, profile, slotsLeft) => ({
   slotsLeftToday: slotsLeft,
 });
 
-/** Free MR slots per doctor on `dateStr` (default today): future slots, capped by the daily maximum. */
+/**
+ * MR appointments still open per doctor on `dateStr` (default today): the
+ * room left in that day's windows that have not ended (1 Dec 2026). A window
+ * without a limit counts as null ("open").
+ */
 async function slotsLeftOn(profiles, dateStr = localParts(new Date()).dateStr) {
+  const ids = profiles.map((p) => p.user);
   const { start, end } = dayBounds(dateStr);
-  const booked = await Appointment.aggregate([
-    { $match: { doctor: { $in: profiles.map((p) => p.user) }, status: { $in: ACTIVE_STATUSES }, startAt: { $gte: start, $lt: end } } },
-    { $group: { _id: '$doctor', n: { $sum: 1 } } },
+  const [booked, custom] = await Promise.all([
+    Appointment.find({ doctor: { $in: ids }, status: { $in: ACTIVE_STATUSES }, startAt: { $gte: start, $lt: end } }).select('doctor startAt').lean(),
+    MrSlot.find({ doctor: { $in: ids }, date: dateStr }).lean(),
   ]);
-  const byDoctor = new Map(booked.map((b) => [b._id.toString(), b.n]));
-  const now = new Date();
+  const group = (list) => list.reduce((m, x) => m.set(x.doctor.toString(), [...(m.get(x.doctor.toString()) ?? []), x]), new Map());
+  const bookedBy = group(booked);
+  const customBy = group(custom);
+  const now = Date.now();
   return new Map(
     profiles.map((p) => {
-      const future = countFutureSlots(p, dateStr, now);
-      const cap = p.mrCall?.maxPerDay ?? Infinity;
-      const taken = byDoctor.get(p.user.toString()) ?? 0;
-      return [p.user.toString(), Math.max(0, Math.min(future, cap - taken))];
+      const id = p.user.toString();
+      const taken = bookedBy.get(id) ?? [];
+      const open = windowsFor(p, customBy.get(id), dateStr).windows.filter((w) => w.endAt.getTime() > now);
+      if (open.some((w) => w.capacity === null)) return [id, null];
+      const left = open.reduce((n, w) => n + Math.max(0, w.capacity - taken.filter((a) => a.startAt >= w.startAt && a.startAt < w.endAt).length), 0);
+      return [id, left];
     }),
   );
 }
@@ -100,7 +110,7 @@ export async function doctorCards(userIds, mrId) {
   return userIds
     .map(String)
     .filter((id) => byId.has(id))
-    .map((id) => ({ ...card(byId.get(id), byUser.get(id), left.get(id) ?? 0), inMcl: mcl.has(id) }));
+    .map((id) => ({ ...card(byId.get(id), byUser.get(id), left.has(id) ? left.get(id) : 0), inMcl: mcl.has(id) }));
 }
 
 async function mclSet(mrId, doctorIds) {
@@ -150,7 +160,7 @@ export async function listDoctors(query, actor) {
   ]);
   return {
     items: users.map((u) => ({
-      ...card(u, byUser.get(u._id.toString()), left.get(u._id.toString()) ?? 0),
+      ...card(u, byUser.get(u._id.toString()), left.has(u._id.toString()) ? left.get(u._id.toString()) : 0),
       inMcl: mcl.has(u._id.toString()),
     })),
     meta: { ...meta(total), cities },
@@ -167,7 +177,7 @@ export async function getDoctor(actor, doctorId) {
   const profile = await DoctorProfile.findOne({ user: doctorId }).lean();
   const left = await slotsLeftOn(profile ? [profile] : []);
   return {
-    ...card(user, profile, left.get(doctorId) ?? 0),
+    ...card(user, profile, left.has(doctorId) ? left.get(doctorId) : 0),
     mrCall: profile?.mrCall,
     consultation: profile?.consultation,
     social: profile?.social,
