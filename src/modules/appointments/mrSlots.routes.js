@@ -14,7 +14,7 @@ import { ACTIVE_STATUSES, Appointment } from './appointment.model.js';
 import { isoDate } from './appointments.routes.js';
 import { daySlots } from './appointments.service.js';
 import { MrSlot } from './mrSlot.model.js';
-import { CLOSED_DAY, dayBounds, localMidnight, localParts, toMinutes } from './schedule.js';
+import { CLOSED_DAY, dayBounds, localMidnight, localParts, outsideHours, toMinutes } from './schedule.js';
 
 /**
  * Doctor Slot Management (1 Dec 2026): a doctor (or a receptionist allowed
@@ -51,6 +51,17 @@ function assertEditableDate(date) {
   if (date < today) throw ApiError.unprocessable('Past dates cannot be changed', 'DATE_IN_PAST');
   if (localParts(localMidnight(date)).day === CLOSED_DAY) {
     throw ApiError.unprocessable('MR appointments cannot be booked on Sundays', 'SUNDAY_CLOSED');
+  }
+}
+
+/** Slots may only be set while the doctor is available, inside their registered MR days and hours (3 Dec 2026). */
+async function assertWithinProfile(doctor, date, w) {
+  const profile = await DoctorProfile.findOne({ user: doctor }).select('availability mrCall').lean();
+  if (profile?.availability === 'unavailable') {
+    throw ApiError.unprocessable('Not Available: set yourself as Available before adding slots.', 'DOCTOR_UNAVAILABLE');
+  }
+  if (outsideHours(profile, date, w)) {
+    throw ApiError.unprocessable('This time is outside the MR days and hours in your profile.', 'OUTSIDE_HOURS');
   }
 }
 
@@ -108,6 +119,7 @@ mrSlotsRouter.post(
     const doctor = await doctorFor(req.user, req.body.doctorId);
     const { date, from, to, capacity: cap, note } = req.body;
     assertEditableDate(date);
+    await assertWithinProfile(doctor, date, { from, to });
     await assertNoOverlap(doctor, date, { from, to });
     await firstWindowCheck(doctor, date, { from, to, capacity: cap });
     // A new window reopens a day that was marked off.
@@ -127,6 +139,7 @@ mrSlotsRouter.put(
     const doctor = await doctorFor(req.user, slot.doctor.toString());
     assertEditableDate(slot.date);
     const { from, to, capacity: cap, note } = req.body;
+    await assertWithinProfile(doctor, slot.date, { from, to });
     await assertNoOverlap(doctor, slot.date, { from, to }, slot._id);
     await assertKeepsBookings(doctor, slot.date, [...(await others(doctor, slot.date, slot._id)), { from, to, capacity: cap }]);
     const before = { from: slot.from, to: slot.to, capacity: slot.capacity };

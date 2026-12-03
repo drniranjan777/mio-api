@@ -92,7 +92,8 @@ async function slotsLeftOn(profiles, dateStr = localParts(new Date()).dateStr) {
     profiles.map((p) => {
       const id = p.user.toString();
       const taken = bookedBy.get(id) ?? [];
-      const open = windowsFor(p, customBy.get(id), dateStr).windows.filter((w) => w.endAt.getTime() > now);
+      const open = windowsFor(p, customBy.get(id), dateStr).windows.filter((w) => w.endAt.getTime() > now && !w.outside);
+      if (p.availability === 'unavailable') return [id, 0];
       if (open.some((w) => w.capacity === null)) return [id, null];
       const left = open.reduce((n, w) => n + Math.max(0, w.capacity - taken.filter((a) => a.startAt >= w.startAt && a.startAt < w.endAt).length), 0);
       return [id, left];

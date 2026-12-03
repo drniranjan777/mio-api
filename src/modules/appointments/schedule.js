@@ -66,6 +66,17 @@ export function formatWhen(date) {
   return `${day}, ${d} ${MONTHS[m - 1]} · ${formatTime(date)}`;
 }
 
+/** A booking's time: the whole slot, the old fixed range, or a single time. */
+export function bookingTime(appt) {
+  const { startAt, endAt } = appt.slot?.startAt ? appt.slot : appt;
+  return endAt ? `${formatTime(startAt)} - ${formatTime(endAt)}` : formatTime(startAt);
+}
+
+/** formatWhen() of a booking, with the whole slot when that is what was booked. */
+export function bookingWhen(appt) {
+  return appt.slot?.startAt ? `${formatWhen(appt.slot.startAt)} - ${formatTime(appt.slot.endAt)}` : formatWhen(appt.startAt);
+}
+
 export function dayBounds(dateStr) {
   const start = localMidnight(dateStr);
   return { start, end: new Date(start.getTime() + 24 * 60 * MINUTE) };
@@ -99,12 +110,43 @@ export function windowsFor(profile, customForDay, dateStr) {
           .filter((c) => !c.closed)
           .sort((a, b) => toMinutes(a.from) - toMinutes(b.from))
           .map((c) => ({ id: c._id.toString(), from: c.from, to: c.to, capacity: c.capacity ?? null, note: c.note, source: 'custom' }));
-    return { windows: windows.map((w) => withBounds(w, start)), dayOff, custom: true };
+    return { windows: windows.map((w) => withBounds({ ...w, outside: outsideHours(profile, dateStr, w) }, start)), dayOff, custom: true };
   }
   const call = effectiveMrCall(profile);
   if (!call.days.includes(localParts(start).day)) return { windows: [], dayOff: false, custom: false };
   const weekly = { id: null, from: call.from, to: call.to, capacity: call.maxPerDay ?? null, source: 'weekly' };
   return { windows: [withBounds(weekly, start)], dayOff: false, custom: false };
+}
+
+/** True when a window is not inside the MR days and hours the doctor registered (3 Dec 2026). */
+export function outsideHours(profile, dateStr, w) {
+  const c = profile?.mrCall ?? {};
+  if (c.days?.length && !c.days.includes(localParts(localMidnight(dateStr)).day)) return true;
+  return Boolean(c.from && c.to) && (toMinutes(w.from) < toMinutes(c.from) || toMinutes(w.to) > toMinutes(c.to));
+}
+
+/**
+ * Slots 1…capacity of a window with which are booked. A booking without a
+ * number (a time set by the doctor's side, older bookings) uses the first
+ * free one. No numbers for a window without a limit.
+ */
+export function numberedSlots(w, takenOnDay) {
+  if (w.capacity === null) return [];
+  const booked = Array(w.capacity).fill(false);
+  let loose = 0;
+  for (const a of takenOnDay) {
+    if (a.startAt < w.startAt || a.startAt >= w.endAt) continue;
+    const i = (a.slot?.number ?? 0) - 1;
+    if (i >= 0 && i < w.capacity && !booked[i]) booked[i] = true;
+    else loose += 1;
+  }
+  for (let i = 0; i < w.capacity && loose > 0; i += 1) {
+    if (!booked[i]) {
+      booked[i] = true;
+      loose -= 1;
+    }
+  }
+  return booked.map((b, i) => ({ number: i + 1, booked: b }));
 }
 
 function withBounds(w, midnight) {

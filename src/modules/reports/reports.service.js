@@ -6,7 +6,7 @@ import { env } from '../../config/env.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { grantedDoctorIds } from '../access/access.service.js';
 import { Appointment } from '../appointments/appointment.model.js';
-import { dayBounds, formatTime, localParts } from '../appointments/schedule.js';
+import { dayBounds, bookingTime, localParts } from '../appointments/schedule.js';
 import { McLEntry } from '../mcl/mcl.model.js';
 import { DoctorProfile, MrProfile } from '../profiles/profile.models.js';
 import { User } from '../users/user.model.js';
@@ -655,14 +655,14 @@ const BUILDERS = {
 
   /** One row per visit with the doctor's public practice details only. */
   async 'doctor-visits'(filter) {
-    const appts = await Appointment.find(filter).sort({ startAt: 1 }).limit(MAX_ROWS).select('doctor startAt status').lean();
+    const appts = await Appointment.find(filter).sort({ startAt: 1 }).limit(MAX_ROWS).select('doctor startAt endAt slot status').lean();
     const ids = appts.map((a) => a.doctor);
     const [names, byDoc] = await Promise.all([namesFor(ids), doctorDetails(ids)]);
     return {
       columns: cols([['date', 'Date'], ['time', 'Time'], ...doctorColumns, ['status', 'Status']]),
       rows: appts.map((a) => ({
         date: localParts(a.startAt).dateStr,
-        time: formatTime(a.startAt),
+        time: bookingTime(a),
         ...doctorCells(a.doctor, names, byDoc),
         status: a.status[0].toUpperCase() + a.status.slice(1),
       })),
@@ -789,7 +789,7 @@ const BUILDERS = {
         const last = a.history?.at(-1);
         return {
           date: localParts(a.startAt).dateStr,
-          time: formatTime(a.startAt),
+          time: bookingTime(a),
           doctor: a.doctor?.name ?? '—',
           mr: a.visitor?.name ?? '—',
           company: a.visitor?.company ?? '—',

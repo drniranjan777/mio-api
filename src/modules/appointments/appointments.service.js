@@ -8,7 +8,7 @@ import { DoctorProfile, MrProfile } from '../profiles/profile.models.js';
 import { User } from '../users/user.model.js';
 import { ACTIVE_STATUSES, Appointment, CONFIRMED_STATUSES } from './appointment.model.js';
 import { MrSlot } from './mrSlot.model.js';
-import { CLOSED_DAY, assertFutureTime, dayBounds, formatTime, formatWhen, localParts, windowAt, windowsFor } from './schedule.js';
+import { CLOSED_DAY, assertFutureTime, bookingTime, bookingWhen, dayBounds, formatTime, localParts, numberedSlots, windowAt, windowsFor } from './schedule.js';
 
 /**
  * Permission names map onto receptionist grants:
@@ -101,8 +101,8 @@ function present(appt, actor, { profiles, grants, detail = false } = {}) {
     startAt: appt.startAt,
     endAt: appt.endAt,
     date: localParts(appt.startAt).dateStr,
-    // Bookings on the old fixed slots keep their end time; new ones are a time.
-    timeLabel: appt.endAt ? `${formatTime(appt.startAt)} - ${formatTime(appt.endAt)}` : formatTime(appt.startAt),
+    timeLabel: bookingTime(appt),
+    slotNumber: appt.slot?.number,
     status: appt.status,
     purpose: appt.purpose,
     note: appt.note,
@@ -144,13 +144,13 @@ async function notifyChange(actor, appt, action, doctorName) {
   if (actor.role === 'mr') {
     // MR changed their own visit → tell the doctor's side, minus the actor.
     const to = (await staffRecipients(appt.doctor)).filter((id) => id !== actor.id);
-    return notify(to, { type, title, body: `${appt.visitor.name} · ${formatWhen(appt.startAt)}`, data });
+    return notify(to, { type, title, body: `${appt.visitor.name} · ${bookingWhen(appt)}`, data });
   }
   const to = [idOf(appt.mr)];
   if (actor.role === 'receptionist') to.push(idOf(appt.doctor));
   return notify(
     to.filter((id) => id && id !== actor.id),
-    { type, title, body: `${doctorName ?? 'Doctor'} · ${formatWhen(appt.startAt)}`, data },
+    { type, title, body: `${doctorName ?? 'Doctor'} · ${bookingWhen(appt)}`, data },
   );
 }
 
@@ -211,7 +211,7 @@ async function activeOnDay(doctorId, dateStr, excludeId) {
   const { start, end } = dayBounds(dateStr);
   const filter = { doctor: doctorId, status: { $in: ACTIVE_STATUSES }, startAt: { $gte: start, $lt: end } };
   if (excludeId) filter._id = { $ne: excludeId };
-  return Appointment.find(filter).select('startAt status').lean();
+  return Appointment.find(filter).select('startAt status slot').lean();
 }
 
 const inWindow = (w) => (a) => a.startAt >= w.startAt && a.startAt < w.endAt;
@@ -229,7 +229,9 @@ export async function daySlots(actor, doctorId, dateStr) {
   }
   const [{ windows, dayOff, custom }, taken] = await Promise.all([dayWindows(doctorId, profile, dateStr), activeOnDay(doctorId, dateStr)]);
   const now = Date.now();
+  const off = profile?.availability === 'unavailable';
   const out = windows.map((w) => {
+    const numbers = numberedSlots(w, taken);
     const booked = taken.filter(inWindow(w)).length;
     const remaining = w.capacity === null ? null : Math.max(0, w.capacity - booked);
     return {
@@ -244,7 +246,11 @@ export async function daySlots(actor, doctorId, dateStr) {
       remaining,
       note: w.note,
       source: w.source,
-      available: w.endAt.getTime() > now && remaining !== 0,
+      /** Slots 1, 2, 3…: booked ones cannot be picked. */
+      numbers,
+      /** Not inside the doctor's registered MR days and hours. */
+      outside: w.outside === true,
+      available: w.endAt.getTime() > now && remaining !== 0 && !off && !w.outside,
     };
   });
   const open = out.filter((w) => w.available);
@@ -263,7 +269,7 @@ export async function daySlots(actor, doctorId, dateStr) {
     /** Appointments still open on the day; null = no limit. */
     available,
     windows: out,
-    busy: taken.map((a) => ({ startAt: a.startAt, label: formatTime(a.startAt) })).sort((x, y) => x.startAt - y.startAt),
+    busy: taken.filter((a) => !a.slot?.number).map((a) => ({ startAt: a.startAt, label: formatTime(a.startAt) })).sort((x, y) => x.startAt - y.startAt),
     /** App builds before 1.0.13 show one button per window (asks for its first free minute). */
     slots: out.map((w, i) => ({ number: i + 1, startAt: firstFree(w, taken, now), label: w.label, available: w.available })),
   };
@@ -279,6 +285,14 @@ function firstFree(w, taken, now) {
 
 // ---- Commands ----------------------------------------------------------------
 
+/** Throws when the doctor is not available, or the window is outside their registered MR hours. */
+function assertOpen(profile, w) {
+  if (profile?.availability === 'unavailable') {
+    throw ApiError.unprocessable('The doctor is currently not available for MR appointments', 'DOCTOR_UNAVAILABLE');
+  }
+  if (w.outside) throw ApiError.unprocessable('The doctor does not take MR appointments at this time', 'SLOT_UNAVAILABLE');
+}
+
 /**
  * MR requests must fall inside one of the doctor's windows that still has
  * room. Staff (doctor, receptionist, admin) may set any future time.
@@ -289,6 +303,7 @@ async function assertRequestable(actor, doctorId, profile, startAt, excludeId) {
   const dateStr = localParts(startAt).dateStr;
   const [{ windows }, taken] = await Promise.all([dayWindows(doctorId, profile, dateStr), activeOnDay(doctorId, dateStr, excludeId)]);
   const w = windowAt(windows, startAt);
+  assertOpen(profile, w);
   if (w.capacity !== null && taken.filter(inWindow(w)).length >= w.capacity) {
     throw ApiError.unprocessable('No more MR appointments are available in this slot', 'DAY_FULL');
   }
@@ -309,10 +324,55 @@ async function assertOnePerDay(doctorId, mrId, visitorName, startAt, excludeId) 
   }
 }
 
+/**
+ * An MR books slot `number` of a time range (the first free one when left
+ * out), without choosing a time. `startAt` is the range's start plus the
+ * number in milliseconds, so the unique start-time index lets each numbered
+ * slot be booked once only, however many MRs try at the same moment.
+ */
+async function placeInSlot(doctorId, profile, at, number, excludeId) {
+  const dateStr = localParts(at).dateStr;
+  const [{ windows }, taken] = await Promise.all([dayWindows(doctorId, profile, dateStr), activeOnDay(doctorId, dateStr, excludeId)]);
+  const w = windowAt(windows, at);
+  if (w.endAt.getTime() <= Date.now()) throw ApiError.unprocessable('Please choose a future time', 'SLOT_IN_PAST');
+  assertOpen(profile, w);
+  const bounds = { startAt: w.startAt, endAt: w.endAt };
+  const inside = taken.filter(inWindow(w));
+  const numbers = numberedSlots(w, taken);
+  if (numbers.length) {
+    if (inside.length >= w.capacity) throw ApiError.unprocessable('No more MR appointments are available in this slot', 'DAY_FULL');
+    const pick = number ? numbers[number - 1] : numbers.find((n) => !n.booked);
+    if (!pick) throw ApiError.unprocessable('The doctor does not take MR appointments at this time', 'SLOT_UNAVAILABLE');
+    if (pick.booked) throw ApiError.conflict('This slot is already booked. Please pick another slot.', 'SLOT_TAKEN');
+    return { startAt: new Date(w.startAt.getTime() + pick.number), slot: { ...bounds, number: pick.number } };
+  }
+  const startAt = firstFree(w, taken, Date.now());
+  if (startAt.getTime() <= Date.now() || taken.some((a) => a.startAt.getTime() === startAt.getTime())) {
+    throw ApiError.unprocessable('No more MR appointments are available in this slot', 'DAY_FULL');
+  }
+  return { startAt, slot: bounds };
+}
+
+/** Saves a booking; when another MR took the same place meanwhile, tries the next one. */
+async function saveInSlot(doc, doctorId, profile, at, number) {
+  for (let left = 5; ; left -= 1) {
+    const place = await placeInSlot(doctorId, profile, at, number, doc._id);
+    doc.set(place);
+    try {
+      return await saveOrConflict(doc);
+    } catch (err) {
+      if (err?.code !== 'SLOT_TAKEN' || left <= 1) throw err;
+    }
+  }
+}
+
 async function saveOrConflict(doc) {
   try {
     return await doc.save();
   } catch (err) {
+    if (err?.code === 11000 && err.keyPattern?.mrDay) {
+      throw ApiError.conflict('This MR already has an appointment with the doctor on this day', 'ALREADY_BOOKED_TODAY');
+    }
     if (err?.code === 11000) throw ApiError.conflict('This time is already booked with the doctor. Please pick another time.', 'SLOT_TAKEN');
     throw err;
   }
@@ -330,8 +390,10 @@ export async function createAppointment(actor, body, req) {
   if (profile?.availability === 'unavailable' && actor.role !== 'admin') {
     throw ApiError.unprocessable('The doctor is currently not available for MR appointments', 'DOCTOR_UNAVAILABLE');
   }
-  const startAt = new Date(body.startAt);
-  await assertRequestable(actor, doctorId, profile, startAt);
+  const requested = new Date(body.startAt);
+  const wholeSlot = actor.role === 'mr' && body.wholeSlot === true;
+  if (wholeSlot) await placeInSlot(doctorId, profile, requested, body.slotNumber);
+  else await assertRequestable(actor, doctorId, profile, requested);
 
   let visitor = body.visitor;
   let mr;
@@ -346,24 +408,25 @@ export async function createAppointment(actor, body, req) {
   } else if (!visitor?.name) {
     throw ApiError.badRequest('MR name is required', [{ path: 'visitor.name', message: 'Required' }], 'VALIDATION_ERROR');
   }
-  await assertOnePerDay(doctorId, mr, visitor.name, startAt);
+  await assertOnePerDay(doctorId, mr, visitor.name, requested);
 
   // 30 Nov 2026: an MR's booking always waits for the doctor or receptionist;
   // their own bookings are confirmed straight away.
   const status = actor.role === 'mr' ? 'pending' : 'approved';
-  const appt = await saveOrConflict(
-    new Appointment({
-      doctor: doctorId,
-      mr,
-      visitor,
-      startAt,
-      status,
-      purpose: body.purpose,
-      note: body.note,
-      createdBy: { user: actor._id, role: actor.role },
-      history: [{ action: 'created', by: actor._id, role: actor.role, to: { status, startAt } }],
-    }),
-  );
+  const draft = new Appointment({
+    doctor: doctorId,
+    mr,
+    visitor,
+    startAt: requested,
+    mrDay: mr ? localParts(requested).dateStr : undefined,
+    status,
+    purpose: body.purpose,
+    note: body.note,
+    createdBy: { user: actor._id, role: actor.role },
+    history: [{ action: 'created', by: actor._id, role: actor.role, to: { status, startAt: requested } }],
+  });
+  const appt = wholeSlot ? await saveInSlot(draft, doctorId, profile, requested, body.slotNumber) : await saveOrConflict(draft);
+  const { startAt } = appt;
   await audit({
     actor,
     action: 'appointment.created',
@@ -377,7 +440,7 @@ export async function createAppointment(actor, body, req) {
   await notify(to, {
     type: status === 'pending' ? 'appointment.requested' : 'appointment.booked',
     title: status === 'pending' ? 'New Appointment Request' : 'Appointment Booked',
-    body: `${visitor.name}${visitor.company ? ` (${visitor.company})` : ''} · ${formatWhen(startAt)}`,
+    body: `${visitor.name}${visitor.company ? ` (${visitor.company})` : ''} · ${bookingWhen(appt)}`,
     data: { appointmentId: appt._id.toString(), doctorId },
   });
   return presentOne(actor, appt._id);
@@ -395,13 +458,22 @@ export async function transition(actor, id, action, body = {}, req) {
   }
 
   const before = { status: appt.status, startAt: appt.startAt };
+  let slotProfile;
   if (action === 'reschedule') {
     const { profile } = await loadDoctor(appt.doctor);
-    const startAt = new Date(body.startAt);
-    await assertRequestable(actor, appt.doctor, profile, startAt, appt._id);
+    let startAt = new Date(body.startAt);
+    let slot;
+    if (actor.role === 'mr' && body.wholeSlot) {
+      slotProfile = profile;
+      ({ startAt, slot } = await placeInSlot(appt.doctor, profile, startAt, body.slotNumber, appt._id));
+    } else {
+      await assertRequestable(actor, appt.doctor, profile, startAt, appt._id);
+    }
     await assertOnePerDay(appt.doctor, appt.mr, appt.visitor?.name ?? '', startAt, appt._id);
     appt.startAt = startAt;
     appt.endAt = undefined;
+    appt.slot = slot;
+    if (appt.mr) appt.mrDay = localParts(startAt).dateStr;
     // An MR asking for another time waits for approval again; a time set by
     // the doctor's side is confirmed at once ("rescheduled"), and a walk-in
     // (no MR to tell) is simply approved.
@@ -413,7 +485,8 @@ export async function transition(actor, id, action, body = {}, req) {
     appt.cancel = { by: actor._id, role: actor.role, reason: body.reason ?? (action === 'reject' ? 'Rejected' : undefined), at: new Date() };
   }
   appt.history.push({ action, by: actor._id, role: actor.role, from: before, to: { status: appt.status, startAt: appt.startAt } });
-  await saveOrConflict(appt);
+  if (slotProfile) await saveInSlot(appt, appt.doctor, slotProfile, appt.startAt, body.slotNumber);
+  else await saveOrConflict(appt);
 
   await audit({
     actor,

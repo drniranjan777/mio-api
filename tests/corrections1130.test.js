@@ -9,7 +9,7 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import { P, api, auth, bookableDay, login, loginAdmin, loginReceptionist, nextMobile, registeredDoctor, reset, setup, slot, teardown, validDoctorFinal } from './helpers.js';
 import { seedCatalog } from '../scripts/catalog.js';
 import { Appointment } from '../src/modules/appointments/appointment.model.js';
-import { MrProfile } from '../src/modules/profiles/profile.models.js';
+import { DoctorProfile, MrProfile } from '../src/modules/profiles/profile.models.js';
 
 before(setup);
 after(teardown);
@@ -66,7 +66,8 @@ describe('Doctor Slot Management: no fixed intervals, MRs ask for a time', () =>
   });
 
   it('the doctor sets their own windows for a date: create, edit, delete, day off', async () => {
-    const doctor = await registeredDoctor(); // weekly 10:00–16:00, 24 a day
+    const doctor = await registeredDoctor();
+    await put(doctor, '/doctors/me/final', { ...validDoctorFinal(), mrCall: { ...validDoctorFinal().mrCall, from: '08:00', to: '20:00' } }).expect(200);
     const [mr1, mr2] = await Promise.all([login('mr'), login('mr')]);
     const date = dayStr();
     const day = async () => (await get(mr1, `/doctors/${doctor.id}/slots?date=${date}`).expect(200)).body.data;
@@ -103,13 +104,86 @@ describe('Doctor Slot Management: no fixed intervals, MRs ask for a time', () =>
     d = (await api().delete(`${P}/mr-slots/${w.id}`).set(auth(doctor.token)).expect(200)).body.data;
     assert.deepEqual([d.dayOff, d.windows.length], [true, 0]);
     d = (await post(doctor, '/mr-slots/day-off', { date: other, off: false }).expect(200)).body.data;
-    assert.deepEqual([d.dayOff, d.custom, d.windows[0].label], [false, false, '10:00 AM - 04:00 PM']);
+    assert.deepEqual([d.dayOff, d.custom, d.windows[0].label], [false, false, '08:00 AM - 08:00 PM']);
 
     // A receptionist allowed to book for the doctor may manage the windows too.
     const mobile = nextMobile();
     await post(doctor, '/doctors/me/receptionists', { name: 'Priya', mobile, permissions: ['view', 'book'] }).expect(201);
     const rec = await loginReceptionist(mobile);
     await post(rec, '/mr-slots', { doctorId: doctor.id, date: other, from: '12:00', to: '12:40', capacity: 2 }).expect(201);
+  });
+
+  it('numbered slots 1–4: each booked once, counts for both sides, availability and registered hours respected', async () => {
+    const doctor = await registeredDoctor(); // MR hours 10:00–16:00
+    const mrs = await Promise.all(Array.from({ length: 5 }, () => login('mr')));
+    const date = dayStr();
+    assert.equal((await post(doctor, '/mr-slots', { date, from: '09:00', to: '11:00', capacity: 4 }).expect(422)).body.error.code, 'OUTSIDE_HOURS');
+    await post(doctor, '/mr-slots', { date, from: '13:00', to: '14:00', capacity: 4 }).expect(201);
+    const view = async (who) => (await get(who, `/doctors/${doctor.id}/slots?date=${date}`).expect(200)).body.data.windows[0];
+    const book = (mr, slotNumber) => post(mr, '/appointments', { doctorId: doctor.id, startAt: atIst('13:00'), wholeSlot: true, slotNumber });
+
+    // Two MRs on slot 2 at the same moment: one gets it.
+    const race = await Promise.all([book(mrs[0], 2), book(mrs[1], 2)]);
+    assert.deepEqual(race.map((r) => r.status).sort(), [201, 409]);
+    const loser = race[0].status === 409 ? mrs[0] : mrs[1];
+    // The same MR tapping twice: one booking.
+    const twice = await Promise.all([book(mrs[2], 1), book(mrs[2], 4)]);
+    assert.deepEqual(twice.map((r) => r.status).sort(), [201, 409]);
+    assert.equal(twice.find((r) => r.status === 409).body.error.code, 'ALREADY_BOOKED_TODAY');
+    const first = twice.find((r) => r.status === 201).body.data.slotNumber;
+    assert.equal((await book(loser, 5).expect(422)).body.error.code, 'SLOT_UNAVAILABLE');
+    const last = (await book(loser, 3).expect(201)).body.data;
+    for (const who of [mrs[3], doctor]) {
+      const w = await view(who);
+      assert.deepEqual([w.booked, w.capacity, w.remaining], [3, 4, 1]);
+      assert.deepEqual(w.numbers.filter((n) => n.booked).map((n) => n.number), [first, 2, 3].sort());
+    }
+
+    // Unavailable: no booking, no new slots; moving an appointment is refused too.
+    await DoctorProfile.updateOne({ user: doctor.id }, { availability: 'unavailable' });
+    assert.equal((await book(mrs[3], first === 1 ? 4 : 1).expect(422)).body.error.code, 'DOCTOR_UNAVAILABLE');
+    assert.equal((await post(doctor, '/mr-slots', { date, from: '15:00', to: '15:30', capacity: 1 }).expect(422)).body.error.code, 'DOCTOR_UNAVAILABLE');
+    assert.equal((await post(loser, `/appointments/${last.id}/reschedule`, { startAt: atIst('13:00'), wholeSlot: true, slotNumber: first === 1 ? 4 : 1 }).expect(422)).body.error.code, 'DOCTOR_UNAVAILABLE');
+    assert.equal((await view(mrs[3])).available, false);
+    await DoctorProfile.updateOne({ user: doctor.id }, { availability: 'manual' });
+
+    // Rejected: the slot opens again. Last one taken: full.
+    await post(doctor, `/appointments/${last.id}/reject`, { reason: 'Busy' }).expect(200);
+    assert.equal((await view(doctor)).numbers[2].booked, false);
+    await book(mrs[3], 3).expect(201);
+    await book(mrs[4]).expect(201);
+    const w = await view(mrs[4]);
+    assert.deepEqual([w.remaining, w.available], [0, false]);
+    assert.equal((await book(loser, 1).expect(422)).body.error.code, 'DAY_FULL');
+  });
+
+  it('MRs book a whole slot without a time, only while it has room', async () => {
+    const doctor = await registeredDoctor();
+    const mrs = await Promise.all([login('mr'), login('mr'), login('mr')]);
+    const date = dayStr();
+    await post(doctor, '/mr-slots', { date, from: '10:20', to: '12:10', capacity: 2 }).expect(201);
+    const book = (mr) => post(mr, '/appointments', { doctorId: doctor.id, startAt: atIst('10:20'), wholeSlot: true });
+
+    // All three at once: two get in, the third does not.
+    const res = await Promise.all(mrs.map(book));
+    assert.deepEqual(res.map((r) => r.status).sort(), [201, 201, 422]);
+    assert.equal(res.find((r) => r.status === 422).body.error.code, 'DAY_FULL');
+    const ok = res.filter((r) => r.status === 201).map((r) => r.body.data);
+    assert.deepEqual(ok.map((a) => [a.status, a.timeLabel]), Array(2).fill(['pending', '10:20 AM - 12:10 PM']));
+
+    // A cancelled place is free again; a doctor's own time replaces the slot.
+    const winner = mrs[res.findIndex((r) => r.status === 201)];
+    const loser = mrs[res.findIndex((r) => r.status === 422)];
+    await post(winner, `/appointments/${ok[0].id}/cancel`, {}).expect(200);
+    const third = (await book(loser).expect(201)).body.data;
+    const moved = (await post(doctor, `/appointments/${third.id}/reschedule`, { startAt: atIst('15:05') }).expect(200)).body.data;
+    assert.equal(moved.timeLabel, '03:05 PM');
+    const back = (await post(loser, `/appointments/${third.id}/reschedule`, { startAt: atIst('10:20'), wholeSlot: true }).expect(200)).body.data;
+    assert.deepEqual([back.status, back.timeLabel], ['pending', '10:20 AM - 12:10 PM']);
+    // Outside every slot: refused.
+    const fourth = await login('mr');
+    const off = await post(fourth, '/appointments', { doctorId: doctor.id, startAt: atIst('13:00'), wholeSlot: true }).expect(422);
+    assert.equal(off.body.error.code, 'SLOT_UNAVAILABLE');
   });
 
   it('the doctor approves, rejects or sets another time; the MR may ask again', async () => {

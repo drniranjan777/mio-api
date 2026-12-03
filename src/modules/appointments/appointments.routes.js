@@ -36,6 +36,10 @@ const listQuery = z.object({
 const createBody = z.object({
   doctorId: objectId.optional(),
   startAt,
+  /** MRs book a whole slot: the server finds a free place in the slot `startAt` lies in. */
+  wholeSlot: z.boolean().optional(),
+  /** Slot 1, 2, 3… of the time range; the first free one when left out. */
+  slotNumber: z.number().int().min(1).max(100).optional(),
   purpose: text(200),
   note: text(500),
   visitor: z
@@ -78,6 +82,6 @@ action('approve');
 action('reject', z.object({ reason: text(200) }));
 action('complete');
 action('cancel', z.object({ reason: text(200) }));
-action('reschedule', z.object({ startAt }));
+action('reschedule', z.object({ startAt, wholeSlot: z.boolean().optional(), slotNumber: z.number().int().min(1).max(100).optional() }));
 
 export { isoDate };

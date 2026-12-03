@@ -28,6 +28,11 @@ const appointmentSchema = new Schema(
     },
     /** The requested (or agreed) meeting time — any minute, no fixed grid. */
     startAt: { type: Date, required: true },
+    /** The doctor's slot an MR booked as a whole (2 Dec 2026); `startAt` is then only its place in the queue. */
+    /** `number`: which of the slots 1, 2, 3… of that time range (3 Dec 2026). */
+    slot: { type: new Schema({ startAt: Date, endAt: Date, number: Number }, { _id: false }), default: undefined },
+    /** Local date of an MR's booking, for the one-per-day guard below. */
+    mrDay: String,
     /** Only on bookings made on the old fixed-length slots (before 1 Dec 2026). */
     endAt: Date,
     status: { type: String, enum: APPOINTMENT_STATUS, required: true },
@@ -62,6 +67,15 @@ appointmentSchema.index({ status: 1, startAt: 1 });
 appointmentSchema.index(
   { doctor: 1, startAt: 1 },
   { unique: true, name: 'uniq_active_time', partialFilterExpression: { status: { $in: ['pending', 'approved', 'rescheduled'] } } },
+);
+// One active booking per MR per doctor per day, also when sent twice at once (3 Dec 2026).
+appointmentSchema.index(
+  { doctor: 1, mr: 1, mrDay: 1 },
+  {
+    unique: true,
+    name: 'uniq_mr_day',
+    partialFilterExpression: { status: { $in: ['pending', 'approved', 'rescheduled'] }, mrDay: { $exists: true } },
+  },
 );
 
 export const Appointment = mongoose.model('Appointment', appointmentSchema);
