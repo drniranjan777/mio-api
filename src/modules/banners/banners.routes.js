@@ -21,7 +21,7 @@ const fields = {
   mobileImageKey: imageKey.nullable().optional(),
   mediaType: z.enum(MEDIA_TYPES).default('image'),
   videoKey: videoKey.nullable().optional(),
-  specialties: z.array(z.string().trim().min(1).max(80)).max(50).default([]),
+  specialties: z.array(z.string().trim().min(1).max(120)).max(60).default([]),
   genders: z.array(z.enum(BANNER_GENDERS)).max(3).default([]),
   locationClasses: z.array(z.enum(LOCATION_CLASSES)).max(2).default([]),
   showText: z.boolean().default(false),

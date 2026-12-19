@@ -63,7 +63,10 @@ describe('Companies', () => {
 
   it('migration rolls back only what it added', async () => {
     await Company.create({ name: 'Added By Admin Later' });
-    await runMigrations('down', { quiet: true });
+    await runMigrations('down', { quiet: true }); // specialties (newest)
+    await runMigrations('down', { quiet: true }); // HQ names
+    await runMigrations('down', { quiet: true }); // divisions
+    await runMigrations('down', { quiet: true }); // companies
     assert.deepEqual((await Company.find().lean()).map((c) => c.name), ['Added By Admin Later']);
     await runMigrations('up', { quiet: true });
   });

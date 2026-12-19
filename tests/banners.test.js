@@ -293,7 +293,10 @@ describe('Banner permissions & locations', () => {
     // Newest first: 19 Dec client state list, 1 Dec flexible slots, 30 Nov no
     // auto approval, 15 Nov receptionist availability, 11 Nov plans, 18 Oct
     // corrections, 15 Oct UI changes, then locations & banners.
-    await runMigrations('down', { quiet: true }); // 19 Dec 2026 companies (newest)
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 specialties (newest)
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 HQ names
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 divisions
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 companies
     await runMigrations('down', { quiet: true }); // 19 Dec 2026 districts
     await runMigrations('down', { quiet: true });
     await runMigrations('down', { quiet: true });

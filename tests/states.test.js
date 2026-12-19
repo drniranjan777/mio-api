@@ -42,6 +42,9 @@ describe('State list', () => {
   });
 
   it('migration rolls back cleanly', async () => {
+    await runMigrations('down', { quiet: true }); // specialties
+    await runMigrations('down', { quiet: true }); // HQ names
+    await runMigrations('down', { quiet: true }); // divisions
     await runMigrations('down', { quiet: true }); // companies
     await runMigrations('down', { quiet: true }); // districts
     await runMigrations('down', { quiet: true }); // state list

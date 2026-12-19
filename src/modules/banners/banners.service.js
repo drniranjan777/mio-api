@@ -6,6 +6,7 @@ import { Location } from '../locations/location.model.js';
 import { resolveDoctorLocation } from '../locations/locations.service.js';
 import { DoctorProfile } from '../profiles/profile.models.js';
 import { deleteImage, imageExists, isUploadKey, isVideoKey, publicUrl } from '../uploads/storage.service.js';
+import { activeSpecialties } from '../specialties/specialties.routes.js';
 import { BANNER_GENDERS, Banner, INTERNAL_TARGETS, LOCATION_CLASSES } from './banner.model.js';
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -297,27 +298,6 @@ export async function deleteBanner(admin, id, req) {
   await audit({ actor: admin, action: 'banner.deleted', module: 'banners', entityType: 'Banner', entityId: b._id, before: { title: b.title }, req });
 }
 
-/** Offered even before any doctor of that specialty has registered. */
-const DEFAULT_SPECIALTIES = [
-  'General Physician',
-  'Cardiology',
-  'Neurology',
-  'Dermatology',
-  'Diabetology',
-  'Gynecology',
-  'Orthopedics',
-  'Psychiatry',
-  'Internal Medicine',
-  'Pediatrics',
-  'ENT',
-  'Ophthalmology',
-  'Gastroenterology',
-  'Nephrology',
-  'Pulmonology',
-  'Oncology',
-  'Urology',
-  'Dentistry',
-];
 
 /** Dropdown data for the admin form: app screens + active locations (states with their cities). */
 export async function bannerOptions() {
@@ -328,10 +308,14 @@ export async function bannerOptions() {
     if (!cities.has(key)) cities.set(key, []);
     cities.get(key).push({ id: c._id.toString(), name: c.name });
   }
-  const specialties = await DoctorProfile.distinct('specialty', { specialty: { $type: 'string', $ne: '' } });
+  // The admin's specialty list (what doctors pick) plus any older value still on a profile.
+  const [listed, saved] = await Promise.all([
+    activeSpecialties(),
+    DoctorProfile.distinct('specialty', { specialty: { $type: 'string', $ne: '' } }),
+  ]);
   return {
     internalTargets: INTERNAL_TARGETS,
-    specialties: cleanSpecialties([...DEFAULT_SPECIALTIES, ...specialties]).sort((a, b) => a.localeCompare(b)),
+    specialties: cleanSpecialties([...listed, ...saved]).sort((a, b) => a.localeCompare(b)),
     genders: BANNER_GENDERS,
     locationClasses: LOCATION_CLASSES,
     states: locs.filter((l) => l.type === 'state').map((s) => ({ id: s._id.toString(), name: s.name, cities: cities.get(s._id.toString()) ?? [] })),

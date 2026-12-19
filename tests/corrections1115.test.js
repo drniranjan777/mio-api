@@ -348,7 +348,10 @@ describe('Receptionist changes the doctor\'s availability', () => {
     for (const [i, name] of before.entries()) await db.collection('migrations').insertOne({ name, appliedAt: new Date(i) });
     await runMigrations('up', { quiet: true });
     for (const g of await ReceptionistAccess.find().lean()) assert.deepEqual(g.permissions, ['view', 'book', 'availability']);
-    await runMigrations('down', { quiet: true }); // 19 Dec 2026 companies (newest)
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 specialties (newest)
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 HQ names
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 divisions
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 companies
     await runMigrations('down', { quiet: true }); // 19 Dec 2026 districts
     await runMigrations('down', { quiet: true }); // 19 Dec 2026 client state list
     await runMigrations('down', { quiet: true }); // 1 Dec 2026

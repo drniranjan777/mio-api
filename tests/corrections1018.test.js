@@ -202,7 +202,10 @@ describe('Plans and Help Desk', () => {
     const doctor = await login('doctor');
     assert.equal((await get(doctor, '/support').expect(200)).body.data.email, 'support@miodoctors.com');
 
-    await runMigrations('down', { quiet: true }); // 19 Dec 2026 companies (newest)
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 specialties (newest)
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 HQ names
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 divisions
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 companies
     await runMigrations('down', { quiet: true }); // 19 Dec 2026 districts
     await runMigrations('down', { quiet: true }); // 19 Dec 2026 client state list
     await runMigrations('down', { quiet: true });

@@ -50,7 +50,7 @@ const bannerSchema = new Schema(
     /** MP4 for video banners. */
     videoKey: { type: String },
     /** Audience filters on top of location; empty = everyone. */
-    specialties: [{ type: String, trim: true, maxlength: 80 }],
+    specialties: [{ type: String, trim: true, maxlength: 120 }],
     genders: [{ type: String, enum: BANNER_GENDERS }],
     locationClasses: [{ type: String, enum: LOCATION_CLASSES }],
     /** Overlay the title/description on the image (for plain artwork without text). */

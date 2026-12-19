@@ -11,6 +11,7 @@ import { makePng } from '../scripts/lib/png.js';
 import { runMigrations } from '../scripts/migrate.js';
 import { seedCatalog } from '../scripts/catalog.js';
 import { DoctorProfile, MrProfile } from '../src/modules/profiles/profile.models.js';
+import { Specialty } from '../src/modules/specialties/specialty.model.js';
 import { Counter } from '../src/modules/users/counter.model.js';
 
 before(setup);
@@ -155,12 +156,15 @@ describe('Banners: video and audience targeting', () => {
     await make('Non-metro clinics', { locationClasses: ['Non-Metro'] });
     await make('Cardio women metro', { specialties: ['Cardiology'], genders: ['female'], locationClasses: ['Metro'] });
 
-    const opts = (await get(admin, '/admin/banners/options').expect(200)).body.data;
-    assert.ok(opts.specialties.includes('Cardiology'));
-    assert.deepEqual(opts.locationClasses, ['Metro', 'Non-Metro']);
-
     const titles = async (d) => (await get(d, '/doctors/me/banners').expect(200)).body.data.map((x) => x.title).sort();
     const cardioMan = await registeredDoctor({ specialty: 'Cardiology' });
+
+    // Options = the admin's Specialties list + specialties already on doctor profiles.
+    await Specialty.create({ name: 'Nephrology' });
+    const opts = (await get(admin, '/admin/banners/options').expect(200)).body.data;
+    assert.ok(opts.specialties.includes('Nephrology') && opts.specialties.includes('Cardiology'));
+    assert.deepEqual(opts.locationClasses, ['Metro', 'Non-Metro']);
+
     assert.deepEqual(await titles(cardioMan), ['Cardio only', 'Everyone']);
     const cardioWoman = await registeredDoctor({ specialty: 'Cardiology', gender: 'female' });
     assert.deepEqual(await titles(cardioWoman), ['Cardio only', 'Cardio women metro', 'Everyone', 'Women doctors']);
@@ -192,7 +196,10 @@ describe('Code renumbering migration', () => {
     assert.equal(await codeOf(next), 'DR00003');
 
     // `down` undoes the newest migration only: 1 Dec, 30 Nov, 15 Nov, 11 Nov, 18 Oct, then this one.
-    await runMigrations('down', { quiet: true }); // 19 Dec 2026 companies (newest)
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 specialties (newest)
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 HQ names
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 divisions
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 companies
     await runMigrations('down', { quiet: true }); // 19 Dec 2026 districts
     await runMigrations('down', { quiet: true }); // 19 Dec 2026 client state list
     await runMigrations('down', { quiet: true });
