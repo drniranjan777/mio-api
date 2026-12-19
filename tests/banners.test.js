@@ -272,25 +272,30 @@ describe('Banner permissions & locations', () => {
   it('manages locations: hierarchy rules, duplicates, in-use protection, inactive locations', async () => {
     const admin = await loginAdmin();
     const telangana = await loc(admin, 'Telangana', 'state');
-    const city = (await post(admin, '/admin/locations', { name: 'Siddipet', type: 'city', parentId: telangana, aliases: ['Siddipeta'] }).expect(201)).body.data;
-    await post(admin, '/admin/locations', { name: 'siddipet', type: 'city', parentId: telangana }).expect(409);
+    const city = (await post(admin, '/admin/locations', { name: 'Gajwel', type: 'city', parentId: telangana, aliases: ['Gajwal'] }).expect(201)).body.data;
+    await post(admin, '/admin/locations', { name: 'gajwel', type: 'city', parentId: telangana }).expect(409);
     await post(admin, '/admin/locations', { name: 'Orphan', type: 'city' }).expect(400);
     await post(admin, '/admin/locations', { name: 'Bad', type: 'city', parentId: city.id }).expect(400);
 
-    await banner(admin, { title: 'Siddipet camp', targeting: 'city', locationIds: [city.id] });
-    assert.deepEqual(await titles(await doctorAt('Telangana', 'Siddipeta')), ['Siddipet camp']);
+    await banner(admin, { title: 'Gajwel camp', targeting: 'city', locationIds: [city.id] });
+    assert.deepEqual(await titles(await doctorAt('Telangana', 'Gajwal')), ['Gajwel camp']);
     assert.equal((await del(admin, `/admin/locations/${city.id}`).expect(409)).body.error.code, 'LOCATION_IN_USE');
-    assert.equal((await del(admin, `/admin/locations/${telangana}`).expect(409)).body.error.code, 'LOCATION_HAS_CHILDREN');
+    // Deleting a state removes its cities too, so a banner on one of them blocks it.
+    assert.equal((await del(admin, `/admin/locations/${telangana}`).expect(409)).body.error.code, 'LOCATION_IN_USE');
 
     await patch(admin, `/admin/locations/${city.id}`, { status: 'inactive' }).expect(200);
-    assert.deepEqual(await titles(await doctorAt('Telangana', 'Siddipet')), []);
+    assert.deepEqual(await titles(await doctorAt('Telangana', 'Gajwel')), []);
     await post(admin, '/admin/banners', { title: 'Nope', imageKey: await uploadKey(admin), targeting: 'city', locationIds: [city.id] }).expect(400);
   });
 
   it('migration rolls back and re-applies cleanly', async () => {
     const mongoose = (await import('mongoose')).default;
-    // Newest first: 30 Nov no auto approval, 15 Nov receptionist availability,
-    // 11 Nov plans, 18 Oct corrections, 15 Oct UI changes, then locations & banners.
+    // Newest first: 19 Dec client state list, 1 Dec flexible slots, 30 Nov no
+    // auto approval, 15 Nov receptionist availability, 11 Nov plans, 18 Oct
+    // corrections, 15 Oct UI changes, then locations & banners.
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 companies (newest)
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 districts
+    await runMigrations('down', { quiet: true });
     await runMigrations('down', { quiet: true });
     await runMigrations('down', { quiet: true });
     await runMigrations('down', { quiet: true });

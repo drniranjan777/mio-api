@@ -224,6 +224,9 @@ describe('Plans: Annual and Quarterly', () => {
     assert.deepEqual((await get(mr, '/plans').expect(200)).body.data.map((p) => p.code), ['mr-free-2-months', 'mr-yearly', 'mr-quarterly']);
 
     // An admin-chosen name is not touched; down restores the rest (30 Nov's and 15 Nov's go first).
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 companies (newest)
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 districts
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 client state list
     await runMigrations('down', { quiet: true });
     await runMigrations('down', { quiet: true });
     await runMigrations('down', { quiet: true });

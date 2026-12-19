@@ -79,7 +79,7 @@ async function grantMapFor(actor) {
 }
 
 async function specialtiesFor(doctorIds) {
-  const profiles = await DoctorProfile.find({ user: { $in: doctorIds } }).select('user specialty practice.clinicName practice.type').lean();
+  const profiles = await DoctorProfile.find({ user: { $in: doctorIds } }).select('user specialty practice.clinicName practice.type practice.address practice.city practice.state practice.pincode practice.gpsLink').lean();
   return new Map(profiles.map((p) => [p.user.toString(), p]));
 }
 
@@ -95,6 +95,12 @@ function present(appt, actor, { profiles, grants, detail = false } = {}) {
       specialty: profile?.specialty,
       clinicName: profile?.practice?.clinicName,
       placeType: profile?.practice?.type,
+      // Where the visit is, for the map pin (19 Dec 2026).
+      address: profile?.practice?.address,
+      city: profile?.practice?.city,
+      state: profile?.practice?.state,
+      pincode: profile?.practice?.pincode,
+      gpsLink: profile?.practice?.gpsLink,
     },
     mr: appt.mr ? { id: idOf(appt.mr), name: appt.mr.name, photoUrl: appt.mr.photoUrl } : null,
     visitor: appt.visitor,

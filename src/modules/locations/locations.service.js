@@ -54,7 +54,9 @@ function duplicate(err) {
 }
 
 export async function createLocation(admin, body, req) {
-  const parent = await assertParent(body.type, body.parentId);
+  // A new state belongs to the (only) country unless one is given.
+  const parentId = body.type === 'state' && !body.parentId ? (await Location.findOne({ type: 'country' }).select('_id').lean())?._id : body.parentId;
+  const parent = await assertParent(body.type, parentId);
   const loc = await Location.create({ name: body.name, code: body.code, type: body.type, parent, aliases: body.aliases ?? [], status: body.status ?? 'active' }).catch(duplicate);
   await audit({ actor: admin, action: 'location.created', module: 'banners', entityType: 'Location', entityId: loc._id, after: body, req });
   return present(loc);
@@ -73,14 +75,54 @@ export async function updateLocation(admin, id, body, req) {
   return present(loc);
 }
 
+/**
+ * Deletes a city, or a state together with its cities. Refused while any
+ * banner targets it (or one of those cities) — deactivate it instead.
+ * Doctor/MR profiles keep their state text; it simply stops being offered.
+ */
 export async function deleteLocation(admin, id, req) {
   const loc = await Location.findById(id).lean();
   if (!loc) throw ApiError.notFound('Location not found', 'LOCATION_NOT_FOUND');
-  const [children, banners] = await Promise.all([Location.countDocuments({ parent: id }), Banner.countDocuments({ locations: id })]);
-  if (children) throw ApiError.conflict(`It has ${children} location(s) under it. Remove or move those first, or deactivate it.`, 'LOCATION_HAS_CHILDREN');
-  if (banners) throw ApiError.conflict(`${banners} banner(s) target it. Change those banners first, or deactivate it.`, 'LOCATION_IN_USE');
-  await Location.deleteOne({ _id: id });
-  await audit({ actor: admin, action: 'location.deleted', module: 'banners', entityType: 'Location', entityId: id, before: { name: loc.name, type: loc.type }, req });
+  if (loc.type === 'country') throw ApiError.forbidden('The country cannot be deleted', 'LOCATION_PROTECTED');
+  const cities = loc.type === 'state' ? await Location.find({ parent: id }).select('_id').lean() : [];
+  const ids = [loc._id, ...cities.map((c) => c._id)];
+  const banners = await Banner.countDocuments({ locations: { $in: ids } });
+  if (banners) {
+    throw ApiError.conflict(`${banners} banner(s) target ${cities.length ? 'it or its cities' : 'it'}. Change those banners first, or deactivate it.`, 'LOCATION_IN_USE');
+  }
+  await Location.deleteMany({ _id: { $in: ids } });
+  await audit({
+    actor: admin,
+    action: 'location.deleted',
+    module: 'banners',
+    entityType: 'Location',
+    entityId: id,
+    before: { name: loc.name, type: loc.type, citiesRemoved: cities.length },
+    req,
+  });
+  return { citiesRemoved: cities.length };
+}
+
+/** Active cities / districts of an active state, A–Z; unknown state → empty list. */
+export async function activeCities(stateName) {
+  const state = await Location.findOne({ type: 'state', status: 'active', keys: locationKey(stateName) }).select('_id').lean();
+  if (!state) return [];
+  const rows = await Location.find({ type: 'city', status: 'active', parent: state._id })
+    .collation({ locale: 'en', strength: 2 })
+    .sort({ name: 1 })
+    .select('name')
+    .lean();
+  return rows.map((c) => ({ id: c._id.toString(), name: c.name }));
+}
+
+/** Active states A–Z for the app's State dropdowns. */
+export async function activeStates() {
+  const rows = await Location.find({ type: 'state', status: 'active' })
+    .collation({ locale: 'en', strength: 2 })
+    .sort({ name: 1 })
+    .select('name code')
+    .lean();
+  return rows.map((s) => ({ id: s._id.toString(), name: s.name, code: s.code ?? null }));
 }
 
 /**

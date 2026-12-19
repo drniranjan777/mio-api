@@ -16,6 +16,17 @@ const fields = {
   status: z.enum(LOCATION_STATUS).optional(),
 };
 
+/** Mounted at /locations — dropdown data for the app's registration forms (any signed-in user). */
+export const locationsRouter = Router();
+locationsRouter.use(authenticate);
+locationsRouter.get('/states', asyncHandler(async (_req, res) => ok(res, await locations.activeStates())));
+/** Districts / cities of one state, by its name or alias (the app sends the name it shows). */
+locationsRouter.get(
+  '/cities',
+  validate({ query: z.object({ state: z.string().trim().min(1).max(80) }) }),
+  asyncHandler(async (req, res) => ok(res, await locations.activeCities(req.query.state))),
+);
+
 /** Mounted at /admin/locations — managed with the Banners section. */
 export const adminLocationsRouter = Router();
 adminLocationsRouter.use(authenticate, requireRole('admin'), adminCan('banners'));

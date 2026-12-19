@@ -192,6 +192,9 @@ describe('Code renumbering migration', () => {
     assert.equal(await codeOf(next), 'DR00003');
 
     // `down` undoes the newest migration only: 1 Dec, 30 Nov, 15 Nov, 11 Nov, 18 Oct, then this one.
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 companies (newest)
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 districts
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 client state list
     await runMigrations('down', { quiet: true });
     await runMigrations('down', { quiet: true });
     await runMigrations('down', { quiet: true });

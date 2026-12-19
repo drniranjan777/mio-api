@@ -12,7 +12,7 @@ import { User } from '../users/user.model.js';
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Only what a directory card and the slot count need (keeps Master MCL fast). */
-const CARD_PROFILE_FIELDS = 'user code qualification specialty practice.type practice.clinicName practice.city practice.state availability mrCall';
+const CARD_PROFILE_FIELDS = 'user code qualification specialty practice.type practice.clinicName practice.address practice.city practice.state practice.pincode practice.gpsLink availability mrCall';
 const CARD_USER_FIELDS = 'name photoUrl';
 
 /** "N cities" on the Master MCL header changes rarely: computed at most once a minute. */
@@ -66,6 +66,10 @@ const card = (user, profile, slotsLeft) => ({
   clinicName: profile?.practice?.clinicName,
   city: profile?.practice?.city,
   state: profile?.practice?.state,
+  /** For the map pin (19 Dec 2026). */
+  address: profile?.practice?.address,
+  pincode: profile?.practice?.pincode,
+  gpsLink: profile?.practice?.gpsLink,
   availability: profile?.availability,
   slotsLeft,
   /** Same number; the name used by app builds before 1.0.4 (always today there). */

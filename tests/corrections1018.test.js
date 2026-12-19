@@ -202,6 +202,9 @@ describe('Plans and Help Desk', () => {
     const doctor = await login('doctor');
     assert.equal((await get(doctor, '/support').expect(200)).body.data.email, 'support@miodoctors.com');
 
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 companies (newest)
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 districts
+    await runMigrations('down', { quiet: true }); // 19 Dec 2026 client state list
     await runMigrations('down', { quiet: true });
     assert.deepEqual(await features('mr-yearly'), oldMr);
     assert.deepEqual(await features('mr-quarterly'), ['Our own wording']);
