@@ -7,6 +7,8 @@ process.env.JWT_ACCESS_SECRET ??= crypto.randomBytes(48).toString('hex');
 process.env.OTP_PEPPER ??= crypto.randomBytes(24).toString('hex');
 process.env.OTP_DEV_MODE = 'true';
 process.env.OTP_RESEND_SECONDS = '0';
+// Tests book the next working days, also when run on the last day of a month.
+process.env.MR_BOOKING_MONTHS_AHEAD ??= '1';
 process.env.MONGODB_URI ??= 'mongodb://placeholder';
 // Uploaded test images go to a throwaway folder, never the real uploads/.
 process.env.UPLOADS_DIR ??= path.join(os.tmpdir(), `mio-test-uploads-${process.pid}`);

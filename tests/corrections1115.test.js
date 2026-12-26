@@ -131,27 +131,27 @@ describe('Reports renamed (15 Nov 2026)', () => {
     const receptionist = await receptionistOf(doctor);
     const titles = async (who) => (await get(who, '/reports/filters').expect(200)).body.data.reports.map((r) => r.title);
     const doctorTitles = [
-      'MR-Month-No of Visits & Date of visits',
-      'MR-Month-Highest no of Visits',
-      'Month-Company-Division-MR wise Visit Summary',
+      'MR-No of Visits & Date of visits',
+      'MR-Highest no of Visits',
+      'Company-Division-MR wise Visit Summary',
       'Company Type Wise-MR Visit Report',
       'Appointment Status Wise-MR Report',
     ];
     assert.deepEqual(await titles(doctor), doctorTitles);
     assert.deepEqual(await titles(receptionist), doctorTitles);
     assert.deepEqual(await titles(mr), [
-      'Month-Doctor-No of Visits & Date of visits',
-      'Month-MY MCL Visit Report Summary',
-      'Month-MY MCL Missed Calls Report',
-      'Month-Date Wise – No of Doctors Met',
-      'Month-Doctor-Appointment Status Report',
+      'Doctor-No of Visits & Date of visits',
+      'MY MCL Visit Report Summary',
+      'MY MCL Missed Calls Report',
+      'Date Wise – No of Doctors Met',
+      'Doctor-Appointment Status Report',
     ]);
     // The panel keeps every report and can group them.
     const admin = await loginAdmin();
     const all = (await get(admin, '/reports/filters').expect(200)).body.data.reports;
     assert.equal(all.length, 22);
     assert.deepEqual(all.find((r) => r.type === 'monitoring'), { type: 'monitoring', title: 'Appointment Monitoring Reports', audience: 'doctor', panelOnly: true });
-    assert.deepEqual(all.find((r) => r.type === 'mcl-missed'), { type: 'mcl-missed', title: 'Month-MY MCL Missed Calls Report', audience: 'mr', panelOnly: false });
+    assert.deepEqual(all.find((r) => r.type === 'mcl-missed'), { type: 'mcl-missed', title: 'MY MCL Missed Calls Report', audience: 'mr', panelOnly: false });
     await get(doctor, `/reports/monitoring${PERIOD}`).expect(403);
     await get(admin, `/reports/monitoring${PERIOD}`).expect(200);
   });

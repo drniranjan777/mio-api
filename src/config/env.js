@@ -42,6 +42,8 @@ const schema = z
     MSG91_BASE_URL: z.string().url().default('https://control.msg91.com'),
     CORS_ORIGINS: z.string().default(''),
     TZ_OFFSET_MINUTES: z.coerce.number().int().default(330),
+    /** Months after the current one MRs may book. 0 = this month only; the next opens on the 1st (26 Dec 2026). */
+    MR_BOOKING_MONTHS_AHEAD: z.coerce.number().int().min(0).max(12).default(0),
     /** Only the mock provider exists today; a real gateway plugs in behind PaymentProvider. */
     PAYMENT_PROVIDER: z.enum(['mock']).default('mock'),
     /** false = checkout answers "payments not available yet" (free plans still work). */

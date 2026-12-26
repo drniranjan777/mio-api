@@ -5,10 +5,11 @@ import { ReceptionistAccess } from '../access/receptionistAccess.model.js';
 import { audit } from '../audit/audit.js';
 import { notify } from '../notifications/notifications.service.js';
 import { DoctorProfile, MrProfile } from '../profiles/profile.models.js';
+import { publicSocial } from '../profiles/publicSocial.js';
 import { User } from '../users/user.model.js';
 import { ACTIVE_STATUSES, Appointment, CONFIRMED_STATUSES } from './appointment.model.js';
 import { MrSlot } from './mrSlot.model.js';
-import { CLOSED_DAY, assertFutureTime, bookingTime, bookingWhen, dayBounds, formatTime, localParts, numberedSlots, windowAt, windowsFor } from './schedule.js';
+import { CLOSED_DAY, assertFutureTime, assertMonthOpen, bookingTime, bookingWhen, dayBounds, formatTime, lastBookableDate, localParts, numberedSlots, windowAt, windowsFor } from './schedule.js';
 
 /**
  * Permission names map onto receptionist grants:
@@ -79,11 +80,31 @@ async function grantMapFor(actor) {
 }
 
 async function specialtiesFor(doctorIds) {
-  const profiles = await DoctorProfile.find({ user: { $in: doctorIds } }).select('user specialty practice.clinicName practice.type practice.address practice.city practice.state practice.pincode practice.gpsLink').lean();
+  const profiles = await DoctorProfile.find({ user: { $in: doctorIds } }).select('user specialty practice.clinicName practice.type practice.address practice.city practice.state practice.pincode practice.gpsLink social').lean();
   return new Map(profiles.map((p) => [p.user.toString(), p]));
 }
 
-function present(appt, actor, { profiles, grants, detail = false } = {}) {
+/** Current company and division of the MRs, by user id. */
+async function mrDetailsFor(mrIds) {
+  const ids = [...new Set(mrIds.filter(Boolean))];
+  if (!ids.length) return new Map();
+  const rows = await MrProfile.find({ user: { $in: ids } }).select('user company.name division').lean();
+  return new Map(rows.map((r) => [r.user.toString(), r]));
+}
+
+/**
+ * The MR as they are now (Corrections of 26 Dec 2026): a changed name or
+ * company shows on earlier bookings too. Walk-ins and deleted accounts keep
+ * what was saved with the booking; reports keep the company of the visit.
+ */
+function currentVisitor(appt, mrs) {
+  const saved = appt.visitor ?? {};
+  if (!appt.mr?.name || appt.mr.status === 'deleted') return saved;
+  const p = mrs?.get(idOf(appt.mr));
+  return { ...saved, name: appt.mr.name, company: p?.company?.name || saved.company, division: p?.division || saved.division };
+}
+
+function present(appt, actor, { profiles, grants, mrs, detail = false } = {}) {
   const doctor = appt.doctor ?? {};
   const profile = profiles?.get(idOf(doctor));
   const out = {
@@ -101,9 +122,10 @@ function present(appt, actor, { profiles, grants, detail = false } = {}) {
       state: profile?.practice?.state,
       pincode: profile?.practice?.pincode,
       gpsLink: profile?.practice?.gpsLink,
+      social: publicSocial(profile),
     },
     mr: appt.mr ? { id: idOf(appt.mr), name: appt.mr.name, photoUrl: appt.mr.photoUrl } : null,
-    visitor: appt.visitor,
+    visitor: currentVisitor(appt, mrs),
     startAt: appt.startAt,
     endAt: appt.endAt,
     date: localParts(appt.startAt).dateStr,
@@ -120,12 +142,12 @@ function present(appt, actor, { profiles, grants, detail = false } = {}) {
   return out;
 }
 
-const populate = (q) => q.populate('doctor', 'name photoUrl').populate('mr', 'name photoUrl');
+const populate = (q) => q.populate('doctor', 'name photoUrl').populate('mr', 'name photoUrl status');
 
 async function presentOne(actor, id) {
   const appt = await populate(Appointment.findById(id)).lean();
-  const [profiles, grants] = await Promise.all([specialtiesFor([idOf(appt.doctor)]), grantMapFor(actor)]);
-  return present(appt, actor, { profiles, grants, detail: true });
+  const [profiles, grants, mrs] = await Promise.all([specialtiesFor([idOf(appt.doctor)]), grantMapFor(actor), mrDetailsFor([idOf(appt.mr)])]);
+  return present(appt, actor, { profiles, grants, mrs, detail: true });
 }
 
 // ---- Notifications -------------------------------------------------------------
@@ -150,7 +172,7 @@ async function notifyChange(actor, appt, action, doctorName) {
   if (actor.role === 'mr') {
     // MR changed their own visit → tell the doctor's side, minus the actor.
     const to = (await staffRecipients(appt.doctor)).filter((id) => id !== actor.id);
-    return notify(to, { type, title, body: `${appt.visitor.name} · ${bookingWhen(appt)}`, data });
+    return notify(to, { type, title, body: `${actor.name || appt.visitor.name} · ${bookingWhen(appt)}`, data });
   }
   const to = [idOf(appt.mr)];
   if (actor.role === 'receptionist') to.push(idOf(appt.doctor));
@@ -192,11 +214,12 @@ export async function listAppointments(actor, query) {
     populate(Appointment.find(filter).sort(sort).skip(skip).limit(limit)).lean(),
     Appointment.countDocuments(filter),
   ]);
-  const [profiles, grants] = await Promise.all([
+  const [profiles, grants, mrs] = await Promise.all([
     specialtiesFor([...new Set(items.map((a) => idOf(a.doctor)))]),
     grantMapFor(actor),
+    mrDetailsFor(items.map((a) => idOf(a.mr))),
   ]);
-  return { items: items.map((a) => present(a, actor, { profiles, grants })), meta: meta(total) };
+  return { items: items.map((a) => present(a, actor, { profiles, grants, mrs })), meta: meta(total) };
 }
 
 export async function getAppointment(actor, id) {
@@ -236,6 +259,9 @@ export async function daySlots(actor, doctorId, dateStr) {
   const [{ windows, dayOff, custom }, taken] = await Promise.all([dayWindows(doctorId, profile, dateStr), activeOnDay(doctorId, dateStr)]);
   const now = Date.now();
   const off = profile?.availability === 'unavailable';
+  // Only MRs wait for the month to open; the doctor's side plans ahead freely.
+  const bookableUntil = lastBookableDate();
+  const notOpen = actor.role === 'mr' && dateStr > bookableUntil;
   const out = windows.map((w) => {
     const numbers = numberedSlots(w, taken);
     const booked = taken.filter(inWindow(w)).length;
@@ -256,7 +282,7 @@ export async function daySlots(actor, doctorId, dateStr) {
       numbers,
       /** Not inside the doctor's registered MR days and hours. */
       outside: w.outside === true,
-      available: w.endAt.getTime() > now && remaining !== 0 && !off && !w.outside,
+      available: w.endAt.getTime() > now && remaining !== 0 && !off && !w.outside && !notOpen,
     };
   });
   const open = out.filter((w) => w.available);
@@ -265,6 +291,9 @@ export async function daySlots(actor, doctorId, dateStr) {
     date: dateStr,
     /** Sundays are closed for MR appointments: the app shows a notice instead of slots. */
     closed: localParts(dayBounds(dateStr).start).day === CLOSED_DAY,
+    /** For MRs: this month is not open for booking yet; `bookableUntil` is the last open date. */
+    notOpen,
+    bookableUntil,
     /** The doctor marked this date as a day off. */
     dayOff,
     /** The doctor set this date's own windows (otherwise the weekly MR hours apply). */
@@ -307,6 +336,7 @@ async function assertRequestable(actor, doctorId, profile, startAt, excludeId) {
   assertFutureTime(startAt);
   if (actor.role !== 'mr') return;
   const dateStr = localParts(startAt).dateStr;
+  assertMonthOpen(dateStr);
   const [{ windows }, taken] = await Promise.all([dayWindows(doctorId, profile, dateStr), activeOnDay(doctorId, dateStr, excludeId)]);
   const w = windowAt(windows, startAt);
   assertOpen(profile, w);
@@ -338,6 +368,7 @@ async function assertOnePerDay(doctorId, mrId, visitorName, startAt, excludeId) 
  */
 async function placeInSlot(doctorId, profile, at, number, excludeId) {
   const dateStr = localParts(at).dateStr;
+  assertMonthOpen(dateStr);
   const [{ windows }, taken] = await Promise.all([dayWindows(doctorId, profile, dateStr), activeOnDay(doctorId, dateStr, excludeId)]);
   const w = windowAt(windows, at);
   if (w.endAt.getTime() <= Date.now()) throw ApiError.unprocessable('Please choose a future time', 'SLOT_IN_PAST');

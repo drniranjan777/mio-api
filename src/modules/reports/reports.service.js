@@ -28,17 +28,17 @@ const anyOf = (v) => ({ $in: [].concat(v).map((x) => new RegExp(`^${escapeRegex(
  */
 export const REPORTS = Object.freeze({
   // Doctor / receptionist reports
-  'mr-month-visits': { audience: 'doctor', title: 'MR-Month-No of Visits & Date of visits' },
-  'mr-month-top': { audience: 'doctor', title: 'MR-Month-Highest no of Visits' },
-  'month-company-division-mr': { audience: 'doctor', title: 'Month-Company-Division-MR wise Visit Summary' },
+  'mr-month-visits': { audience: 'doctor', title: 'MR-No of Visits & Date of visits' },
+  'mr-month-top': { audience: 'doctor', title: 'MR-Highest no of Visits' },
+  'month-company-division-mr': { audience: 'doctor', title: 'Company-Division-MR wise Visit Summary' },
   'company-type-mr': { audience: 'doctor', title: 'Company Type Wise-MR Visit Report' },
   'status-wise-mr': { audience: 'doctor', title: 'Appointment Status Wise-MR Report' },
   // MR reports ("My MCL")
-  'doctor-month-visits': { audience: 'mr', title: 'Month-Doctor-No of Visits & Date of visits' },
-  'mcl-summary': { audience: 'mr', title: 'Month-MY MCL Visit Report Summary' },
-  'mcl-missed': { audience: 'mr', title: 'Month-MY MCL Missed Calls Report' },
-  'date-doctors-met': { audience: 'mr', title: 'Month-Date Wise – No of Doctors Met' },
-  'doctor-month-status': { audience: 'mr', title: 'Month-Doctor-Appointment Status Report' },
+  'doctor-month-visits': { audience: 'mr', title: 'Doctor-No of Visits & Date of visits' },
+  'mcl-summary': { audience: 'mr', title: 'MY MCL Visit Report Summary' },
+  'mcl-missed': { audience: 'mr', title: 'MY MCL Missed Calls Report' },
+  'date-doctors-met': { audience: 'mr', title: 'Date Wise – No of Doctors Met' },
+  'doctor-month-status': { audience: 'mr', title: 'Doctor-Appointment Status Report' },
   // Earlier reports, panel only
   'company-visits': { audience: 'doctor', adminOnly: true, title: 'Company Visit Reports' },
   compliance: { audience: 'doctor', adminOnly: true, title: 'Appointment Compliance Reports' },

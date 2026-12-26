@@ -48,6 +48,14 @@ fi
 pm2 startOrReload ecosystem.config.cjs
 pm2 save
 
+# Banner videos need a 21 MB limit in the web server. This script does not touch
+# nginx (certbot edits the live file), so it only says when the rule is missing.
+NGINX_SITE=/etc/nginx/sites-available/api.miodoctors.com.conf
+if [ -r "$NGINX_SITE" ] && ! grep -q "admin/uploads/videos" "$NGINX_SITE"; then
+  echo "WARNING: banner video upload will fail: $NGINX_SITE has no 21 MB rule."
+  echo "         See 'Banner video uploads' in DEPLOYMENT.md."
+fi
+
 echo "==> Health check"
 for i in 1 2 3 4 5; do
   if curl -fsS http://127.0.0.1:4000/api/v1/health >/dev/null; then echo "API is up"; exit 0; fi

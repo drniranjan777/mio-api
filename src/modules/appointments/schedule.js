@@ -155,6 +155,22 @@ function withBounds(w, midnight) {
   return { ...w, startAt, endAt, label: `${formatHhmm(w.from)} - ${formatHhmm(w.to)}` };
 }
 
+/**
+ * Last date ("YYYY-MM-DD") MRs may book: the end of the current month, so the
+ * next month opens on its 1st (Corrections of 26 Dec 2026).
+ */
+export function lastBookableDate(now = new Date(), monthsAhead = env.MR_BOOKING_MONTHS_AHEAD) {
+  const [y, m] = localParts(now).dateStr.split('-').map(Number);
+  return new Date(Date.UTC(y, m + monthsAhead, 0)).toISOString().slice(0, 10);
+}
+
+/** Throws when `dateStr` is in a month that is not open for MRs yet. */
+export function assertMonthOpen(dateStr, now = new Date()) {
+  if (dateStr > lastBookableDate(now)) {
+    throw ApiError.unprocessable('Booking for this month is not open yet. It opens on the 1st of that month.', 'MONTH_NOT_OPEN');
+  }
+}
+
 /** Throws unless `startAt` is a future time (whole minute) that is not on a Sunday. */
 export function assertFutureTime(startAt, now = new Date()) {
   if (startAt.getTime() <= now.getTime()) {

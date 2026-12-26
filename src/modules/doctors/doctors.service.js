@@ -4,15 +4,16 @@ import { paging } from '../../utils/http.js';
 import { receptionistCan } from '../access/access.service.js';
 import { ACTIVE_STATUSES, Appointment } from '../appointments/appointment.model.js';
 import { MrSlot } from '../appointments/mrSlot.model.js';
-import { dayBounds, localParts, windowsFor } from '../appointments/schedule.js';
+import { dayBounds, lastBookableDate, localParts, windowsFor } from '../appointments/schedule.js';
 import { McLEntry } from '../mcl/mcl.model.js';
 import { DoctorProfile } from '../profiles/profile.models.js';
+import { publicSocial } from '../profiles/publicSocial.js';
 import { User } from '../users/user.model.js';
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Only what a directory card and the slot count need (keeps Master MCL fast). */
-const CARD_PROFILE_FIELDS = 'user code qualification specialty practice.type practice.clinicName practice.address practice.city practice.state practice.pincode practice.gpsLink availability mrCall';
+const CARD_PROFILE_FIELDS = 'user code qualification specialty practice.type practice.clinicName practice.address practice.city practice.state practice.pincode practice.gpsLink social availability mrCall';
 const CARD_USER_FIELDS = 'name photoUrl';
 
 /** "N cities" on the Master MCL header changes rarely: computed at most once a minute. */
@@ -70,6 +71,7 @@ const card = (user, profile, slotsLeft) => ({
   address: profile?.practice?.address,
   pincode: profile?.practice?.pincode,
   gpsLink: profile?.practice?.gpsLink,
+  social: publicSocial(profile),
   availability: profile?.availability,
   slotsLeft,
   /** Same number; the name used by app builds before 1.0.4 (always today there). */
@@ -160,7 +162,8 @@ export async function listDoctors(query, actor) {
   const profiles = await DoctorProfile.find({ user: { $in: users.map((u) => u._id) } }).select(CARD_PROFILE_FIELDS).lean();
   const byUser = new Map(profiles.map((p) => [p.user.toString(), p]));
   const [left, mcl] = await Promise.all([
-    slotsLeftOn(profiles, query.date),
+    // A month that is not open yet has nothing to book for an MR.
+    actor?.role === 'mr' && query.date > lastBookableDate() ? new Map() : slotsLeftOn(profiles, query.date),
     mclSet(actor?.role === 'mr' ? actor._id : undefined, users.map((u) => u._id)),
   ]);
   return {
@@ -185,6 +188,7 @@ export async function getDoctor(actor, doctorId) {
     ...card(user, profile, left.has(doctorId) ? left.get(doctorId) : 0),
     mrCall: profile?.mrCall,
     consultation: profile?.consultation,
-    social: profile?.social,
+    // MRs get the pages only: never the doctor's WhatsApp number.
+    social: actor.role === 'mr' ? publicSocial(profile) : profile?.social,
   };
 }

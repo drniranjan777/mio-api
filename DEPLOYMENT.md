@@ -240,6 +240,13 @@ curl https://api.miodoctors.com/api/v1/health
 - `curl http://api.miodoctors.com/api/v1/health` should redirect (301) to HTTPS.
 - From outside, port 4000 and 27017 must **not** answer (only Nginx is public).
 
+**Banner video uploads** need their own nginx rule (21 MB; everything else is limited to 3 MB). `deploy.sh`
+does not change nginx, so a server set up before 16 Oct 2026 lacks it and refuses every video over the limit.
+Open `/etc/nginx/sites-available/api.miodoctors.com.conf` and copy the whole
+`location = /api/v1/admin/uploads/videos { … }` block from `deploy/nginx/api.miodoctors.com.conf` into the
+`server` block that listens on **443** (certbot's lines stay as they are). Then
+`sudo nginx -t && sudo systemctl reload nginx`.
+
 Once HTTPS works everywhere, you can add HSTS: in both `/etc/nginx/sites-available/*.conf` HTTPS blocks add
 `add_header Strict-Transport-Security "max-age=31536000" always;` then `sudo nginx -t && sudo systemctl reload nginx`.
 
